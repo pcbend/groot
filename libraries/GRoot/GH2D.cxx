@@ -6,6 +6,7 @@
 
 #include<TSpectrum2.h>
 
+#include<TEnv.h>
 
 GH2D::GH2D() : TH2D() { }
 GH2D::GH2D(std::string name,int nbinsx,double xlow,double xup
@@ -181,7 +182,7 @@ GH2D *GH2D::GetBackground(int nIterX,int nIterY,bool doSmoothing) const {
 void GH2D::Paint(Option_t *opt) {
   TString sopt(opt);
   if(sopt.Length()==0)  
-    sopt.Append("colz");
+    sopt.Append(gEnv->GetValue("GH2D.DrawOption", ""));
   TH2D::Paint(sopt.Data());
   return;
 }

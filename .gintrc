@@ -34,7 +34,7 @@ Rint.TabComColor: magenta
 
 #see https://root.cern.ch/doc/master/classTColor.html for color numbers
 Gint.Style.Palette: 107 #kVisibleSpectrum
-Gint.Style.Contours: 255
+Gint.Style.Contours: 16
 
 #Gint.Style.Theme: dark
 
@@ -56,6 +56,11 @@ Canvas.ShowEventStatus: true
 Canvas.ShowToolBar: true
 Canvas.UseScreenFactor: true
 Canvas.ShowGuideLines: false
+
+#GHnD properties
+GH1D.DrawOption: 
+GH2D.DrawOption: colz2
+
 
 #GMarker properties
 GMarker.Primary.Max:    2
