@@ -44,6 +44,11 @@ extern Histomatic *gHistomatic;
 
 namespace {
 
+TGGC& DrawComboTextGC(){
+  static TGGC gc(TGTextLBEntry::GetDefaultGC());
+  return gc;
+  } 
+
 Pixel_t GetPixelFromEnv(const char *key, const char *fallback) {
   const char *value = gEnv->GetValue(key, fallback);
   if(!value || !*value) {
@@ -67,6 +72,14 @@ Pixel_t GetPixelFromEnv(const char *key, const char *fallback) {
 
   return color >= 0 ? TColor::Number2Pixel(color) : TGFrame::GetBlackPixel();
 }
+
+class LightComboEntry : public TGTextLBEntry {
+  public:
+    using TGTextLBEntry::TGTextLBEntry;
+    Pixel_t GetForeground() const override {return GetPixelFromEnv("Gui.ForegroundColor", "#E8EAED");
+    } 
+  };
+
 
 } // namespace
 
@@ -206,6 +219,27 @@ void Histomatic::ApplyThemeColors() {
   const Pixel_t background = GetPixelFromEnv("Gui.BackgroundColor", "#e0e0e0");
   const Pixel_t foreground = GetPixelFromEnv("Gui.ForegroundColor", "black");
   const Pixel_t documentBackground = GetPixelFromEnv("Gui.DocumentBackgroundColor", "white");
+
+  if(fDrawComboBox) {
+    DrawComboTextGC().SetForeground(foreground);
+    fDrawComboBox->SetBackgroundColor(documentBackground);
+    auto* list = fDrawComboBox->GetListBox();
+    list->ChangeBackground(documentBackground);
+    for(Int_t id : {EDrawOption::eDrawNew, EDrawOption::eDrawSame, EDrawOption::eDrawStacked}) {
+      if(auto* entry = list->GetEntry(id)) {
+        entry->SetBackgroundColor(documentBackground);
+        gClient->NeedRedraw(entry);
+      }
+    }
+    TIter next(fDrawComboBox->GetList());
+    while(auto* element = static_cast<TGFrameElement*>(next())) {
+      if(auto* entry = dynamic_cast<TGTextLBEntry*>(element->fFrame)) {
+        entry->SetBackgroundColor(documentBackground);
+        gClient->NeedRedraw(entry);
+      }
+    }
+    gClient->NeedRedraw(fDrawComboBox);
+  }
 
   std::vector<TGFrame*> frames = {
     fVf,
@@ -395,11 +429,26 @@ void Histomatic::CreateWindow() {
 
   fDrawOptionContainer = new TGHorizontalFrame(fVf,100,40);
 
-  fDrawComboBox = new TGComboBox(fDrawOptionContainer,100);
-  fDrawComboBox->AddEntry("new canvas ",EDrawOption::eDrawNew);
-  fDrawComboBox->AddEntry("same canvas",EDrawOption::eDrawSame);
-  fDrawComboBox->AddEntry("stacked    ",EDrawOption::eDrawStacked);
-  fDrawComboBox->Select(0);
+//  fDrawComboBox = new TGComboBox(fDrawOptionContainer,100);
+//  fDrawComboBox->AddEntry("new canvas ",EDrawOption::eDrawNew);
+//  fDrawComboBox->AddEntry("same canvas",EDrawOption::eDrawSame);
+//  fDrawComboBox->AddEntry("stacked    ",EDrawOption::eDrawStacked);
+//  fDrawComboBox->Select(0);
+  fDrawComboBox = new TGComboBox(fDrawOptionContainer, 100);
+
+  auto addDrawEntry = [&](const char* text, Int_t id) {
+    auto* entry = new LightComboEntry(fDrawComboBox->GetListBox()->GetContainer(),new TGString(text),id,DrawComboTextGC()());
+    fDrawComboBox->AddEntry(entry, new TGLayoutHints(kLHintsExpandX));
+  };
+  
+  addDrawEntry("new canvas",  EDrawOption::eDrawNew);
+  addDrawEntry("same canvas", EDrawOption::eDrawSame);
+  addDrawEntry("stacked",     EDrawOption::eDrawStacked);
+  
+  auto* topEntry = new LightComboEntry(fDrawComboBox,new TGString("new canvas"),EDrawOption::eDrawNew,DrawComboTextGC()());
+  
+  fDrawComboBox->SetTopEntry(topEntry, new TGLayoutHints(kLHintsExpandX | kLHintsExpandY));
+  fDrawComboBox->Select(EDrawOption::eDrawNew);
 
   fDrawNormalized = new TGCheckButton(fDrawOptionContainer,"normalized",1);
   fDrawNormalized->SetState(kButtonUp);

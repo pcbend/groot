@@ -671,14 +671,13 @@ bool GRootInteractHistKeyPress(TH1 *currentHist,GInteractionInfo &info) {
       }
       break;
     case kKey_B:
-      if(currentHist && currentHist->InheritsFrom(GH1D::Class())) {
-        dynamic_cast<GH1D*>(currentHist)->ToggleBackground();
-        JournalRecord("background.toggle",info,{
-          {"hist",JournalHistName(currentHist)}
-        });
-        info.modified = true;
-        //gPad->Modified();
-      }
+      if (currentHist && currentHist->InheritsFrom(GH1D::Class())) {
+       dynamic_cast<GH1D*>(currentHist)->ToggleBackground();
+       JournalRecord("background.toggle", info, {
+         {"hist", JournalHistName(currentHist)}
+       });
+       info.modified = true;
+       }   
       break;
     case kKey_c:
       if(currentHist->GetDimension()==1) {

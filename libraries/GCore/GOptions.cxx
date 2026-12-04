@@ -5,7 +5,7 @@
 #include <argParser.h>
 
 GOptions::GOptions()
-  : fShowHelp(false), fShowVersion(false), fStartGui(false),
+  : fShowHelp(false), fShowVersion(false), fStartGui(true),
     fParseSucceeded(true) {
 }
 
@@ -17,7 +17,7 @@ GOptions::GOptions(int argc, char** argv)
 bool GOptions::Parse(int argc, char** argv) {
   fShowHelp = false;
   fShowVersion = false;
-  fStartGui = false;
+  fStartGui = true;
   fParseSucceeded = true;
   fError.clear();
   fHelpText.clear();
@@ -33,7 +33,7 @@ bool GOptions::Parse(int argc, char** argv) {
     .default_value(false);
   parser.option("g gui", &fStartGui)
     .description("Start the GUI")
-    .default_value(false);
+    .default_value(true);
   parser.option("v version", &fShowVersion)
     .description("Show version")
     .default_value(false);

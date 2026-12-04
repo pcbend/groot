@@ -364,7 +364,8 @@ const TGPicture *GListTree::GetIcon(TClass *cls) {
   //printf("GetIcon:\t%s\n",cls->GetName());
 
   if(cls->InheritsFrom(TFile::Class())) {
-    return GetIconPicture("rootdb_t");
+    const bool dark = std::strcmp(gEnv->GetValue("Gint.Style.Theme", "light"), "dark") == 0;
+    return GetIconPicture(dark ? "rootdb_dark_t" : "rootdb_t");
   } else if(cls->InheritsFrom(TDirectory::Class())) { 
     return GetIconPicture("folder_t");
   } else if(cls->InheritsFrom(TH2::Class())) { 
