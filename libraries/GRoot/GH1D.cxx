@@ -1,6 +1,8 @@
 #include<GH1D.h>
 
 #include<GCommands.h>
+#include<GCanvas.h>
+#include<memory>
 
 #include<algorithm>
 #include<cstdint>
@@ -616,28 +618,61 @@ void GH1D::DoSubtract() {
 }
 */
 
+namespace {
 
-void GH1D::SetBackground(int niter,Option_t* opt) {
-  if(!fBg) {
-    fBg = static_cast<TH1D*>(TSpectrum::StaticBackground(this,niter,opt));
-    if(fBg) fBg->SetDirectory(nullptr);
+std::unique_ptr<TH1D> EstimateContinuum(const TH1D& source,
+                                       int iterations, Option_t* options) {
+  if (iterations < 1 || iterations > (source.GetNbinsX() - 1) / 2) {
+    std::fprintf(stderr, "Invalid number of background iterations: %d\n",
+                 iterations);
+    return nullptr;
   }
-  if(fBg->GetNbinsX() != this->GetNbinsX()) {
-    delete fBg;
-    fBg = static_cast<TH1D*>(TSpectrum::StaticBackground(this,niter,opt));
-    if(fBg) fBg->SetDirectory(nullptr);
+
+  TH1D input(source);
+  input.SetDirectory(nullptr);
+  input.GetXaxis()->SetRange(0, 0);
+
+  TSpectrum estimator;
+  std::unique_ptr<TH1> estimate(estimator.Background(&input, iterations, options));
+  auto* continuum = dynamic_cast<TH1D*>(estimate.get());
+  if (!continuum) {
+    std::fprintf(stderr, "Background estimation failed.\n");
+    return nullptr;
   }
+
+  continuum->SetDirectory(nullptr);
+  continuum->SetStats(false);
+  continuum->SetLineColor(kRed);
+  continuum->SetLineWidth(2);
+  estimate.release();
+  return std::unique_ptr<TH1D>(continuum);
+}
+
+}  // namespace
+
+void GH1D::SetBackground(int niter, Option_t* opt) {
+  auto continuum = EstimateContinuum(*this, niter, opt);
+  delete fBg;
+  fBg = continuum.release();
 }
 
 void GH1D::ShowBackground() {
+  if (!gPad) {
+    return;
+  }
+
+  auto* primitives = gPad->GetListOfPrimitives();
+  if (fBg && primitives->FindObject(fBg)) {
+    primitives->Remove(fBg);
+    return;
+  }
+
   SetBackground();
-  if(gPad) {
-    if(gPad->GetListOfPrimitives()->FindObject(fBg)) // the bg is already drawn...
-      gPad->GetListOfPrimitives()->Remove(fBg);
-    else
-      fBg->Draw("same");
+  if (fBg) {
+    fBg->Draw("HIST SAME");
   }
 }
+
 
 void GH1D::ToggleBackground() {
   double x1=sqrt(-1);
@@ -658,6 +693,10 @@ void GH1D::ToggleBackground() {
     this->SetBit(GH1D::kBackgroundRemoved,0);
 
   } else {
+    SetBackground();
+    if(!fBg) { 
+        return; 
+    }
     //remove the background...
     if(!fOriginal) {
       fOriginal = new TH1D();  
@@ -670,6 +709,9 @@ void GH1D::ToggleBackground() {
     this->GetXaxis()->UnZoom();
     //TH1 *bg = TSpectrum::StaticBackground(this,12,"COMPTON");
     SetBackground();
+    if(!fBg) {
+      return;
+    }
     TH1D::Add(fBg,-1); 
     this->SetBit(GH1D::kBackgroundRemoved);
   }

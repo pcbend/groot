@@ -49,9 +49,8 @@ class GH1D : public TH1D { //, public TQObject {
     TH1* Rebin(int ngroup=2,const char *newname="",const double *xbins=nullptr) override;
     void Unbin(int ngroup=-1);
 
-    
-
-    void SetBackground(int niter=12,Option_t* opt="compton");
+    // SNIP window = niter
+    void SetBackground(int niter = 10, Option_t* opt = "BackIncreasingWindow BackOrder2 nosmoothing");
     void ShowBackground();
     void ToggleBackground();
     TH1* GetBackground() const { return fBg; }

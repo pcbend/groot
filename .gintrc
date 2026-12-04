@@ -36,7 +36,7 @@ Rint.TabComColor: magenta
 Gint.Style.Palette: 107 #kVisibleSpectrum
 Gint.Style.Contours: 16
 
-#Gint.Style.Theme: dark
+Gint.Style.Theme: dark
 
 #Gint.Style.CanvasColor: 923 #1 #kGrey + 3 
 #Gint.Style.PadColor:    923 #1 #kGrey + 3 
@@ -116,6 +116,7 @@ Hists.Stats: "neiou"
 Root.Fitter: Fumili2
 #Root.Fitter: Minuit
 
+#Gui.IconPath:      $(GSYS)/icons:/opt/homebrew/opt/root/share/root/icons
 Gui.IconPath:      $(GSYS)/icons:$(ROOTSYS)/icons
 #$(ROOTSYS)/etc/root.mimes
 Gui.MimeTypeFile:  $(GSYS)/.gint.mimes
