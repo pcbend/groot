@@ -5,6 +5,9 @@
 #include <KeySymbols.h>
 
 #include <GCommands.h>
+#include <GCanvas.h>
+#include <TEnv.h>
+#include <TROOT.h>
 #include <GH1D.h>
 #include <GMarker.h>
 #include <GGuiHistory.h>
@@ -31,10 +34,61 @@ void addPrimaryMarker(TH1* hist, double x) {
   marker->AddTo(hist, x);
 }
 
+class CountPaints : public TH2D {
+public:
+  using TH2D::TH2D;
+  int paints = 0;
+  void Paint(Option_t* opt) override { ++paints; TH2D::Paint(opt); }
+};
+
+void checkCanvasUpdates() {
+  GCanvas matrixCanvas("matrix_canvas","matrix",400,300);
+  TH2D raw("raw","raw",8,0,8,8,0,8);
+  raw.SetBinContent(2,3,-5);
+  gEnv->SetValue("GH2D.DrawOption","colz2");
+  raw.Draw();
+  require(std::string(raw.GetDrawOption())=="colz2","use configured option for prompt TH2D");
+  raw.Draw("box");
+  require(std::string(raw.GetDrawOption())=="box","preserve explicit matrix option");
+  raw.SetOption("lego");
+  raw.Draw();
+  require(std::string(raw.GetDrawOption()).empty(),"defer to histogram's stored option");
+  require(raw.GetBinContent(2,3)==-5,"display preserves signed bins");
+  GInteractionInfo unused;
+  unused.py = kKey_w;
+  GRootInteractHistKeyPress(&raw, unused);
+  require(!unused.modified,"1D rebin key does not repaint a matrix");
+
+  CountPaints counter("counter","counter",8,0,8,8,0,8);
+  counter.Draw("colz2");
+  matrixCanvas.Update();
+  const int before = counter.paints;
+  require(before>0,"matrix was painted");
+
+  GCanvas spectra("spectra","spectra",400,300);
+  spectra.Divide(2,1);
+  TH1D a("a","a",32,0,32), b("b","b",32,0,32);
+  spectra.cd(1);
+  a.GetXaxis()->SetRange(1,8);
+  a.Draw();
+  spectra.cd(2);
+  b.Draw();
+  spectra.Update();
+  spectra.cd(1);
+  require(spectra.HandleArrowPress(kArrowKeyPress,kKey_Right,0,0),"pan handled");
+  require(a.GetXaxis()->GetFirst()>1 && b.GetXaxis()->GetFirst()==1,"pan active pad");
+  spectra.SetLockPads();
+  spectra.HandleArrowPress(kArrowKeyPress,kKey_Right,0,0);
+  require(a.GetXaxis()->GetFirst()==b.GetXaxis()->GetFirst(),"pan linked pads");
+  require(counter.paints==before,"panning does not repaint unrelated matrix");
+}
+
 } // namespace
 
 int main() {
   GGuiHistory::SetEnabled(false);
+  gROOT->SetBatch();
+  checkCanvasUpdates();
 
   GH1D hist("h", "h", 10, 0.0, 10.0);
   hist.SetDirectory(nullptr);

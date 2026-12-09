@@ -200,6 +200,7 @@ Histomatic::Histomatic() : TGMainFrame(gClient->GetRoot(),350,780),
   int width  = 350;
   int height = 780;
 
+  GCanvas::InstallWindowCloseHandler();
   CreateWindow();
   this->SetWindowName("hist-o-matic");
 
@@ -842,13 +843,12 @@ void Histomatic::drawHists(std::vector<TH1*> hists, TCanvas *g) const {
 
 
 void Histomatic::closeAllCanvases() {
-  TSeqCollection *l = gROOT->GetListOfCanvases();
-  TIter iter(l);
-  while(TObject *obj = iter.Next()) {
-    TCanvas *c = (TCanvas*)obj;
-    c->Close();
-  }
-  return;
+  auto* canvases = gROOT->GetListOfCanvases();
+  std::vector<TCanvas*> open;
+  for (auto* obj : *canvases)
+    if (auto* canvas = dynamic_cast<TCanvas*>(obj)) open.push_back(canvas);
+  for (auto* canvas : open)
+    if (canvases->FindObject(canvas)) canvas->Close();
 }
 
 

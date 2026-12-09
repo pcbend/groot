@@ -79,13 +79,14 @@ a custom ROOT build with the required GUI and dictionary support enabled.
 
 ## Quick Start
 
-Start the interactive prompt:
+Start the interactive prompt and Histomatic. To start with the prompt alone,
+set `Gui.StartOnLaunch: false` in your `.gintrc`.
 
 ```sh
 ./bin/groot
 ```
 
-Open the GUI with a ROOT file:
+Open the GUI with a ROOT file regardless of that setting:
 
 ```sh
 ./bin/groot -g data.root

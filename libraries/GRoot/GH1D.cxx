@@ -31,6 +31,23 @@
 
 namespace {
 
+// The first displayed bin still spans exactly this many original bins, even
+// when ROOT has moved leftover high-end bins into overflow.
+int GroupSize(const TAxis& original, const TAxis& displayed) {
+  return original.FindFixBin(std::nextafter(displayed.GetBinUpEdge(1),
+                                            displayed.GetBinLowEdge(1)));
+}
+
+void RestoreBins(GH1D& dest, const TH1D& source) {
+  auto *directory = dest.GetDirectory();
+  TString name(dest.GetName()), title(dest.GetTitle());
+  bool projectionX = dest.TestBit(GH1D::kProjectionX);
+  source.Copy(dest);
+  dest.SetNameTitle(name, title);
+  dest.SetDirectory(directory);
+  dest.SetBit(GH1D::kProjectionX, projectionX);
+}
+
 TString ResidualPadName(const GH1D *hist,const char *suffix) {
   return Form("__gh1d_residual_%zx_%s",
               reinterpret_cast<std::uintptr_t>(hist),suffix);
@@ -150,6 +167,7 @@ GH1D::~GH1D() {
   //printf("GH1D deleted\n"); fflush(stdout);  
   if(fOriginal) delete fOriginal;
   if(fBg)       delete fBg;
+  delete fBgSource;
   if(fResidualHist) delete fResidualHist;
 
   //TH1D::~TH1D();
@@ -506,68 +524,38 @@ void GH1D::ResetToOriginal() {
 
 
 TH1* GH1D::Rebin(int ngroup,const char *newname,const double *xbins) {
-  TString sname(newname);
-  //find the current viewing range
-  //double xlow = GetXaxis()->GetBinLowEdge(GetXaxis()->GetFirst());
-  //double xup  = GetXaxis()->GetBinUpEdge(GetXaxis()->GetLast());
-  /*
-  if(sname.Length()==0) {
-    // we are not going to return a new histogram
-    // so lets copy the current histogram to allow us to unbin latter...
-    if(!fOriginal) {
-      fOriginal = new TH1D();  
-      fOriginal->SetDirectory(0);
-      fOriginalBins = GetNbinsX();
-      dynamic_cast<TH1D*>(this)->Copy(*fOriginal);
-      fOriginal->SetName(Form("_%s_copy",this->GetName()));
-      fOriginal->SetDirectory(0);
-    }
+  if ((!newname || !*newname) && !xbins && ngroup > 1 && ngroup <= GetNbinsX() &&
+      GetNbinsX() == fOriginalBins && !fIsNormalized) {
+    // Fill() may have populated the spectrum long after construction.
+    if (TestBit(kBackgroundRemoved) && fBgSource && fBgSource->GetNbinsX() == fOriginalBins)
+      fBgSource->Copy(*fOriginal);
+    else if (!TestBit(kBackgroundRemoved))
+      TH1D::Copy(*fOriginal);
+    fOriginal->SetDirectory(nullptr);
   }
-	*/
-  TH1 *temp = TH1D::Rebin(ngroup,newname,xbins);
-  //printf("Rebinng:\n");
-  //printf("current  bins = %i\n",GetNbinsX());  
-  //printf("original bins = %i\n\n",GetNbinsOriginal());  
-  //if(sname.Length()==0) 
-  //  GetXaxis()->SetRangeUser(xlow,xup);
-  UpdateFunctions();
-  return temp;
+  TH1 *result = TH1D::Rebin(ngroup,newname,xbins);
+  if (result) UpdateFunctions();
+  return result;
 }
 
 void GH1D::Unbin(int ngroup) {
-  //printf("unbin called!\n");
-
-  if(!fOriginal) return;
-  //double xlow = GetXaxis()->GetBinLowEdge(GetXaxis()->GetFirst());
-  //double xup  = GetXaxis()->GetBinUpEdge(GetXaxis()->GetLast());
-  //std::string fname = this->GetName();
-  //printf("Unbinng:\n");
-  //printf("name: %s\n",fname.c_str());
-  //printf("current  bins = %i\n",GetNbinsX());  
-  //printf("original bins = %i\n\n",GetNbinsOriginal());  
-
-  int oldBins = GetNbinsX();
-	
-	/*
-  TDirectory *current = this->GetDirectory();
-  fOriginal->Copy(*(dynamic_cast<TH1D*>(this)));
-  this->SetName(fname.c_str());
-  //printf("name2 = %s\n",this->GetName());
-  this->SetDirectory(current);
-  //printf("name3 = %s\n",this->GetName());
-	*/
-
-	ResetToOriginal();
-
-  if(ngroup>0) {
-    int aim = oldBins*ngroup;
-    //printf("aim = %i\n",aim);
-    if(aim<GetNbinsOriginal()) {
-      while(GetNbinsX()>(aim+2)) {
-        //printf("\tcurrent = %i\n",GetNbinsX());
-        Rebin(ngroup);
-      }
-    }
+  if (!fOriginal || ngroup == 1 || GetNbinsX() == fOriginalBins) return;
+  TDirectory::TContext detached(nullptr);
+  const int group = GroupSize(*fOriginal->GetXaxis(), *GetXaxis());
+  const int target = ngroup > 1 ? std::max(1,group/ngroup) : 1;
+  const bool subtracted = TestBit(kBackgroundRemoved);
+  const int baseline = fBgSource ? GroupSize(*fOriginal->GetXaxis(), *fBgSource->GetXaxis()) : 1;
+  if (subtracted && fBgSource && fBg && baseline > 0 && target % baseline == 0) {
+    RestoreBins(*this, *fBgSource);
+    TH1D::Add(fBg, -1);
+    SetBit(kBackgroundRemoved);
+    if (target > baseline) TH1D::Rebin(target / baseline);
+  } else {
+    RestoreBins(*this, *fOriginal);
+    ResetBit(kBackgroundRemoved);
+    if (target > 1) TH1D::Rebin(target);
+    // If subtraction began on coarser bins, fit the measured fine spectrum.
+    if (subtracted) ToggleBackground();
   }
   UpdateFunctions();
 }
@@ -628,6 +616,7 @@ std::unique_ptr<TH1D> EstimateContinuum(const TH1D& source,
     return nullptr;
   }
 
+  TDirectory::TContext detached(nullptr);
   TH1D input(source);
   input.SetDirectory(nullptr);
   input.GetXaxis()->SetRange(0, 0);
@@ -651,9 +640,40 @@ std::unique_ptr<TH1D> EstimateContinuum(const TH1D& source,
 }  // namespace
 
 void GH1D::SetBackground(int niter, Option_t* opt) {
-  auto continuum = EstimateContinuum(*this, niter, opt);
+  TString options(opt);
+  options.ToLower();
+  bool draw = options.Contains("same");
+  // TSpectrum's "same" option deletes an existing pad primitive by name.
+  options.ReplaceAll("same", "");
+  if (EstimateBackground(niter, options.Data()) && draw && gPad) fBg->Draw("HIST SAME");
+}
+
+bool GH1D::EstimateBackground(int niter, const std::string& options) {
+  const TH1D& source = TestBit(kBackgroundRemoved) && fBgSource ? *fBgSource : *this;
+  auto continuum = EstimateContinuum(source, niter, options.c_str());
+  if (!continuum) return false;
+  TDirectory::TContext detached(nullptr);
+  if (!fBgSource) fBgSource = new TH1D();
+  if (&source != fBgSource) source.Copy(*fBgSource);
+  fBgIterations = niter;
+  fBgOptions = options;
   delete fBg;
   fBg = continuum.release();
+  return true;
+}
+
+bool GH1D::EnsureBackground() {
+  if (TestBit(kBackgroundRemoved)) return fBg != nullptr;
+  // ROOT callers can modify bins or axis edges directly between commands.
+  if (fBg && fBgSource && GetNbinsX() == fBgSource->GetNbinsX()) {
+    int bin = 1;
+    for (; bin <= GetNbinsX(); ++bin) {
+      if (GetBinContent(bin) != fBgSource->GetBinContent(bin) ||
+          GetXaxis()->GetBinLowEdge(bin) != fBgSource->GetXaxis()->GetBinLowEdge(bin)) break;
+    }
+    if (bin > GetNbinsX() && GetXaxis()->GetXmax() == fBgSource->GetXaxis()->GetXmax()) return true;
+  }
+  return EstimateBackground(fBgIterations, fBgOptions);
 }
 
 void GH1D::ShowBackground() {
@@ -667,57 +687,31 @@ void GH1D::ShowBackground() {
     return;
   }
 
-  SetBackground();
-  if (fBg) {
+  if (EnsureBackground()) {
     fBg->Draw("HIST SAME");
   }
 }
 
 
 void GH1D::ToggleBackground() {
-  double x1=sqrt(-1);
-  double x2=sqrt(-1);
-  if(this->GetXaxis()) {
-    x1 = this->GetXaxis()->GetBinLowEdge(this->GetXaxis()->GetFirst());
-    x2 = this->GetXaxis()->GetBinUpEdge(this->GetXaxis()->GetLast());
-  }
-
-  if(this->TestBit(GH1D::kBackgroundRemoved)) {
-    //put the background back...
-    std::string fname = this->GetName();
-    TDirectory *current = this->GetDirectory();
-    fOriginal->Copy(*(dynamic_cast<TH1D*>(this)));
-    this->SetName(fname.c_str());
-    //printf("name2 = %s\n",this->GetName());
-    this->SetDirectory(current);
-    this->SetBit(GH1D::kBackgroundRemoved,0);
-
-  } else {
-    SetBackground();
-    if(!fBg) { 
-        return; 
-    }
-    //remove the background...
-    if(!fOriginal) {
-      fOriginal = new TH1D();  
-      fOriginal->SetDirectory(0);
-      fOriginalBins = GetNbinsX();
-      dynamic_cast<TH1D*>(this)->Copy(*fOriginal);
-      fOriginal->SetName(Form("_%s_copy",this->GetName()));
-      fOriginal->SetDirectory(0);
-    }
-    this->GetXaxis()->UnZoom();
-    //TH1 *bg = TSpectrum::StaticBackground(this,12,"COMPTON");
-    SetBackground();
-    if(!fBg) {
-      return;
-    }
-    TH1D::Add(fBg,-1); 
-    this->SetBit(GH1D::kBackgroundRemoved);
-  }
-  if(x1==x1) {
-    //printf("%s I AM HERE!\n",GetName());
-    this->GetXaxis()->SetRangeUser(x1,x2);
+  TDirectory::TContext detached(nullptr);
+  if (TestBit(kBackgroundRemoved)) {
+    // Older serialized spectra have only the original snapshot.
+    auto *source = fBgSource ? fBgSource : fOriginal;
+    if (!source) return;
+    const int group = GroupSize(*source->GetXaxis(), *GetXaxis());
+    const bool ranged = GetXaxis()->TestBit(TAxis::kAxisRange);
+    double low = GetXaxis()->GetBinLowEdge(GetXaxis()->GetFirst());
+    double high = GetXaxis()->GetBinUpEdge(GetXaxis()->GetLast());
+    RestoreBins(*this, *source);
+    if (group > 1 && group <= GetNbinsX()) TH1D::Rebin(group);
+    if (ranged) GetXaxis()->SetRangeUser(low, high);
+    else GetXaxis()->SetRange(0, 0);
+    ResetBit(kBackgroundRemoved);
+  } else if (EnsureBackground()) {
+    // Refresh entries and errors even if only those changed since display.
+    TH1D::Copy(*fBgSource);
+    if (TH1D::Add(fBg, -1)) SetBit(kBackgroundRemoved);
   }
 }
 

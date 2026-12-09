@@ -38,7 +38,8 @@ class GMarker  : public TObject {
 
     static void                  RemoveAll(TH1 *h, bool removeBGMarkers=true);  //remove all markers from h
     static std::vector<GMarker*> Get(TH1 *h,GMarkerType = GMarkerType::kAll);     //return all markers in h
-    static std::vector<GMarker*> GetBG(TH1 *h);     //return all markers in h
+    static std::vector<GMarker*> GetBG(TH1 *h);     
+    static std::vector<GMarker*> GetProj(TH1 *h);
 
     
 
@@ -78,6 +79,7 @@ class GMarker  : public TObject {
   private:
     void UpdateStyle();
     void PaintBackgroundRegion() const;
+    void PaintProjectionRegion() const;
 
     GMarkerType fType = GMarkerType::kPrimary;
     TH1 *fHist;

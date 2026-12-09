@@ -6,6 +6,8 @@
 #include <regex>
 #include <cmath>
 #include <sstream>
+#include <memory>
+#include <vector>
 
 #include <globals.h>
 #include <GCommands.h>
@@ -34,6 +36,8 @@
 #include <TGMenu.h>
 #include <TGStatusBar.h>
 #include <TVirtualX.h>
+#include <TObjectSpy.h>
+#include <TTimer.h>
 
 #include<TROOT.h>
 #include <cstring>
@@ -45,6 +49,33 @@ Event_t GCanvas::fCurrentEvent;
 bool GCanvas::fShuttingDown = false;
 
 namespace {
+
+// Finish the canvas close after the native window's event handler returns.
+// CloseAll or user code may already have destroyed that window in the meantime.
+class PendingWindowCloses : public TTimer {
+public:
+  void Schedule(TRootCanvas* window) {
+    for (const auto& pending : windows)
+      if (pending->GetObject() == window) return;
+    windows.emplace_back(std::make_unique<TObjectSpy>(window));
+    if (!IsRunning()) Start(0);
+  }
+
+  Bool_t Notify() override {
+    TurnOff();
+    std::vector<std::unique_ptr<TObjectSpy>> pending;
+    pending.swap(windows);
+    for (const auto& entry : pending) {
+      auto* window = static_cast<TRootCanvas*>(entry->GetObject());
+      if (window && window->Canvas() && window->Canvas()->GetCanvasImp() == window)
+        window->Canvas()->Close();
+    }
+    return kTRUE;
+  }
+
+private:
+  std::vector<std::unique_ptr<TObjectSpy>> windows;
+};
 
 void ApplyRequestedCurrentPad(TVirtualPad* requestedPad) {
   if(!requestedPad)
@@ -124,15 +155,6 @@ void DisconnectCanvasEvents(GCanvas *canvas) {
 
   TQObject::Disconnect("TGClient", "ProcessedEvent(Event_t *,Window_t)", canvas,
                        "EventProcessed(Event_t*)");
-  TQObject::Disconnect("TGClient", "ProcessedEvent(Event_t*)", canvas,
-                       "EventProcessed(Event_t*)");
-
-  auto *imp = canvas->GetCanvasImp();
-  if(imp && imp->IsA() == TRootCanvas::Class()) {
-    static_cast<TRootCanvas*>(imp)->Disconnect("ProcessedEvent(Event_t*)",
-                                               canvas,
-                                               "EventProcessed(Event_t*)");
-  }
 }
 
 bool CanvasCanUpdate(TCanvas *canvas) {
@@ -154,6 +176,19 @@ bool CanvasCanUpdate(TCanvas *canvas) {
   }
 
   return true;
+}
+
+// A locked pan changes the histogram axes on the subpads of this canvas.
+void PanHistograms(TVirtualPad* pad, double low, double high) {
+  TIter next(pad->GetListOfPrimitives());
+  while (auto* obj = next()) {
+    if (auto* child = dynamic_cast<TVirtualPad*>(obj)) {
+      PanHistograms(child, low, high);
+    } else if (auto* hist = dynamic_cast<TH1*>(obj)) {
+      hist->GetXaxis()->SetRangeUser(low, high);
+      pad->Modified();
+    }
+  }
 }
 
 std::string NumberString(double value) {
@@ -258,19 +293,42 @@ void GCanvas::Init(const char* name, const char* title) {
   RecordCanvasAction("canvas.open",this);
 
 
-  gClient->Connect("ProcessedEvent(Event_t *,Window_t)","GCanvas",this,"EventProcessed(Event_t*)");
-  //GetCanvasImp()->Connect("ProcessedEvent(Event_t *,Window_t)","GCanvas",this,"EventProcessed(Event_t*)");
-  //if(GetCanvasImp()->IsA() == TRootCanvas::Class())
-  //  static_cast<TRootCanvas*>(GetCanvasImp())->Connect("ProcessedEvent(Event_t *,Window_t)","GCanvas",this,
-  //                                                     "EventProcessed(Event_t*)");
+  if(!IsBatch() && gClient) {
+    InstallWindowCloseHandler();
+    TQObject::Connect("TGClient","ProcessedEvent(Event_t *,Window_t)","GCanvas",this,"EventProcessed(Event_t*)");
+  }
 }
 
+void GCanvas::InstallWindowCloseHandler() {
+  static const bool connected = TQObject::Connect("TRootCanvas", "CloseWindow()", "GCanvas",
+                                                  nullptr, "HandleWindowClose()");
+  (void)connected;
+}
+
+void GCanvas::HandleWindowClose() {
+  auto* window = static_cast<TRootCanvas*>(static_cast<TGFrame*>(gTQSender));
+  if (!window || !window->Canvas() || window->Canvas()->GetCanvasImp() != window) return;
+  // ROOT's default ReallyDelete() just detaches the native window. Close
+  // through TCanvas while its drawable is still valid and registered.
+  window->DontCallClose();
+  static PendingWindowCloses pending;
+  pending.Schedule(window);
+}
 
 TCanvas *GCanvas::MakeDefCanvas() {
 
   TCanvas *c =  new GCanvas();
   ::Info("GCanvas::MakeDefCanvas"," created default GCanvas with name %s", c->GetName());
   return c;
+}
+
+void GCanvas::Add(TObject *obj, Option_t *opt, Bool_t modified) {
+  // File histograms drawn at the prompt bypass GH2D::Paint. Preserve options
+  // stored in the file and leave specialized painters (profiles, TH2Poly) alone.
+  if ((!opt || !*opt) && obj && (obj->IsA() == TH2D::Class() || obj->IsA() == TH2F::Class()) &&
+      !*obj->GetOption())
+    opt = gEnv->GetValue("GH2D.DrawOption", "colz2");
+  TCanvas::Add(obj,opt,modified);
 }
 
 /*
@@ -383,7 +441,6 @@ void GCanvas::HandleInput(EEventType event, int px, int py) {
     if(GetSelectedPad()) {
       if(GetSelectedPad() != gPad) {
         GetSelectedPad()->cd();
-        UpdateAllPads();
       }
     }
   }
@@ -513,10 +570,9 @@ bool GCanvas::HandleArrowPress_2d(EEventType event, int px, int py, int mask) {
 */
 
 bool GCanvas::HandleArrowPress(EEventType event, int px, int py,int mask) {
-  bool handled  = false;
+  if (!gPad || gPad->GetCanvas() != this || !CanvasCanUpdate(this)) return false;
   bool doUpdate = false;
   TH1   *currentHist = GrabHist();
-  TList *gList = 0;
   //if(!GetSelected()) return handled; 
 
   //if(GetSelected()->IsA() == TFrame::Class()) {
@@ -529,8 +585,6 @@ bool GCanvas::HandleArrowPress(EEventType event, int px, int py,int mask) {
 
   //printf("Selected: %s\n",GetSelected()->IsA()->GetName());
   //printf("HandleArrowPress()\tevent = %i\tpx = %i\tpy = %i\n",event,px,py); fflush(stdout);
-  currentHist = GrabHist();
-  gList = GrabHists(gPad->GetCanvas());
   switch(px) {
     //currentHist->GetXaxis()->GetXmin() // minimum x
     //currentHist->GetXaxis()->GetXmax() // maximum x
@@ -542,9 +596,7 @@ bool GCanvas::HandleArrowPress(EEventType event, int px, int py,int mask) {
         if((gPad->GetUxmin() - halfWindow)<currentHist->GetXaxis()->GetXmin()) 
           halfWindow = fabs(gPad->GetUxmin()-currentHist->GetXaxis()->GetXmin());
         if((mask&kKeyShiftMask) || fLockPads )  {
-          TIter iter(gList);
-          while(TH1 *hist = dynamic_cast<TH1*>(iter())) 
-            hist->GetXaxis()->SetRangeUser(gPad->GetUxmin()-halfWindow,gPad->GetUxmax()-halfWindow);
+          PanHistograms(this,gPad->GetUxmin()-halfWindow,gPad->GetUxmax()-halfWindow);
         } else {
           currentHist->GetXaxis()->SetRangeUser(gPad->GetUxmin()-halfWindow,gPad->GetUxmax()-halfWindow);
         }
@@ -587,9 +639,7 @@ bool GCanvas::HandleArrowPress(EEventType event, int px, int py,int mask) {
         if((gPad->GetUxmax() + halfWindow)>currentHist->GetXaxis()->GetXmax()) 
           halfWindow = fabs(currentHist->GetXaxis()->GetXmax() - gPad->GetUxmax());
         if((mask&kKeyShiftMask) || fLockPads ) {
-          TIter iter(gList);
-          while(TH1 *hist = dynamic_cast<TH1*>(iter())) 
-            hist->GetXaxis()->SetRangeUser(gPad->GetUxmin()+halfWindow,gPad->GetUxmax()+halfWindow);
+          PanHistograms(this,gPad->GetUxmin()+halfWindow,gPad->GetUxmax()+halfWindow);
         } else {
           currentHist->GetXaxis()->SetRangeUser(gPad->GetUxmin()+halfWindow,gPad->GetUxmax()+halfWindow);
         }
@@ -631,11 +681,10 @@ bool GCanvas::HandleArrowPress(EEventType event, int px, int py,int mask) {
       break;
   }
   if(doUpdate) {
-    UpdateAllPads();
-    //gPad->Modified();
-    //gPad->Update();
+    gPad->Modified();
+    Update();
   }
-  return handled;
+  return doUpdate;
 }
 
 

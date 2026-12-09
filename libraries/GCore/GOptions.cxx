@@ -3,9 +3,10 @@
 #include <sstream>
 
 #include <argParser.h>
+#include <TEnv.h>
 
 GOptions::GOptions()
-  : fShowHelp(false), fShowVersion(false), fStartGui(true),
+  : fShowHelp(false), fShowVersion(false), fStartGui(gEnv->GetValue("Gui.StartOnLaunch", 1)),
     fParseSucceeded(true) {
 }
 
@@ -17,13 +18,14 @@ GOptions::GOptions(int argc, char** argv)
 bool GOptions::Parse(int argc, char** argv) {
   fShowHelp = false;
   fShowVersion = false;
-  fStartGui = true;
+  fStartGui = gEnv->GetValue("Gui.StartOnLaunch", 1);
   fParseSucceeded = true;
   fError.clear();
   fHelpText.clear();
   fInputs.clear();
 
   argParser parser;
+  bool requestGui = false;
   std::vector<std::string> input_files;
 
   parser.default_option(&input_files)
@@ -31,15 +33,16 @@ bool GOptions::Parse(int argc, char** argv) {
   parser.option("h help ?", &fShowHelp)
     .description("Show this help Message")
     .default_value(false);
-  parser.option("g gui", &fStartGui)
+  parser.option("g gui", &requestGui)
     .description("Start the GUI")
-    .default_value(true);
+    .default_value(false);
   parser.option("v version", &fShowVersion)
     .description("Show version")
     .default_value(false);
 
   try {
     parser.parse(argc, argv);
+    fStartGui = fStartGui || requestGui;
   } catch(ParseError& e) {
     std::ostringstream error;
     error << "ERROR: " << e.what() << "\n" << parser;

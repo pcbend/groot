@@ -660,6 +660,33 @@ bool GRootInteractHistKeyPress(TH1 *currentHist,GInteractionInfo &info) {
   //printf("key:  %i\t%i\t%i\n",event,px,py);
   std::vector<GMarker*> markers = GMarker::Get(currentHist,GMarkerType::kPrimary);
   switch(info.py) {
+    case kKey_a:
+      if(currentHist->GetDimension()==1) {
+        auto* projection = dynamic_cast<GH1D*>(currentHist);
+        auto* parent = projection ? dynamic_cast<GH2D*>(projection->GetParent()) : nullptr;
+        if(!parent) {
+          printf("Projection ranges are only available on projections from a 2D histogram.\n");
+          break;
+        }
+        if(markers.size()!=2) {
+          printf("Select exactly two primary markers before setting a projection range.\n");
+          break;
+        }
+        for(auto* marker : GMarker::GetProj(currentHist))
+          marker->Remove();
+        for(auto* marker : markers)
+          marker->SetType(GMarkerType::kProjection);
+        //printf("Add range set to: %.3f to %.3f\n",
+        //       markers.at(0)->X(),markers.at(1)->X());
+        //JournalRecord("projection.background",info,{
+        //  {"hist",JournalHistName(currentHist)},
+        //  {"xlow",JournalNumber(markers.at(0)->X())},
+        //  {"xhigh",JournalNumber(markers.at(1)->X())}
+        //});
+        info.modified = true;
+        //gPad->Modified();
+      }
+      break;
     case kKey_b:
       if(currentHist && currentHist->InheritsFrom(GH1D::Class())) {
         dynamic_cast<GH1D*>(currentHist)->ShowBackground();
@@ -907,6 +934,12 @@ bool GRootInteractHistKeyPress(TH1 *currentHist,GInteractionInfo &info) {
         }
       }
       break;
+    case kKey_P:
+      if(currentHist->InheritsFrom(GH1D::Class())) {
+
+
+      }
+      break;
     case kKey_r:
       if(currentHist->InheritsFrom(GH1D::Class())) {
         auto* ghist = dynamic_cast<GH1D*>(currentHist);
@@ -933,9 +966,9 @@ bool GRootInteractHistKeyPress(TH1 *currentHist,GInteractionInfo &info) {
           {"xlow",JournalNumber(xlow)},
           {"xhigh",JournalNumber(xup)}
         });
+        info.modified = true;
       }
       //gPad->Modified();
-      info.modified = true;
       break;   
     case kKey_q:
       if(currentHist->InheritsFrom(GH1D::Class())) {
@@ -950,9 +983,9 @@ bool GRootInteractHistKeyPress(TH1 *currentHist,GInteractionInfo &info) {
           {"xlow",JournalNumber(xlow)},
           {"xhigh",JournalNumber(xup)}
         });
+        info.modified = true;
       }        
       //gPad->Modified();
-      info.modified = true;
       break;   
     case kKey_s:
       if(currentHist->InheritsFrom(GH1D::Class())) {

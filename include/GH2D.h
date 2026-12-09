@@ -4,8 +4,15 @@
 #include<TH2D.h>
 #include<TObjArray.h>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 class GH1D;
+
+struct GCoincidencePair {
+  int first, second; // Zero-based indices in the supplied list of energy windows
+  double gross, background, net, countingError;
+};
 
 class GH2D : public TH2D {
   public:
@@ -45,6 +52,9 @@ class GH2D : public TH2D {
     TH1* DrawNormalized(Option_t *opt="", double norm=1) const override; 
     
     GH2D *GetBackground(int nIterX=32,int nIterY=32,bool doSmoothing =true) const;
+    GH2D *GetSymmetricBackground(int iterations=10, const TH1 *continuum=nullptr) const;
+    std::vector<GCoincidencePair> CoincidencePairs(
+        const std::vector<std::pair<double,double>>& windows, const TH2& background) const;
                         
 
     void Paint(Option_t *opt="") override;

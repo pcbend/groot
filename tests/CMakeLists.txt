@@ -43,6 +43,14 @@ target_link_libraries(groot_test_roi PRIVATE GROOTLIB)
 add_test(NAME roi COMMAND groot_test_roi)
 
 find_program(ROOT_EXECUTABLE root HINTS ${ROOT_BINDIR})
+foreach(test_name IN ITEMS background options coincidence)
+  add_executable(groot_test_${test_name} unit/test_${test_name}.cxx)
+  set_target_properties(groot_test_${test_name} PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)
+  target_link_libraries(groot_test_${test_name} PRIVATE GCORE GROOTLIB)
+  add_test(NAME ${test_name} COMMAND groot_test_${test_name})
+endforeach()
+
 if(ROOT_EXECUTABLE)
   add_test(
     NAME root_load_macro

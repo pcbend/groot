@@ -13,7 +13,10 @@ class GCanvas : public TCanvas {
     virtual ~GCanvas(); 
 
     static TCanvas *MakeDefCanvas();// override;
+    static void InstallWindowCloseHandler();
+    static void HandleWindowClose();
 
+    void Add(TObject *obj, Option_t *opt="", Bool_t modified=kTRUE) override;
     void Divide(int nx=1,int ny=1,float xmargin=0.01,float ymargin=0.01,int color=0) override;
 
 

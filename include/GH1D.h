@@ -90,11 +90,16 @@ class GH1D : public TH1D { //, public TQObject {
 		void SetOriginal();
 		void ResetToOriginal();
     TH1D *MakeResidualHist() const;
+    bool EnsureBackground();
+    bool EstimateBackground(int iterations, const std::string& options);
 
   private:
     //owned pointers
     TH1D *fOriginal;    
     TH1D *fBg;
+    TH1D *fBgSource = nullptr; // Full spectrum from which the current continuum was estimated
+    int fBgIterations = 10;
+    std::string fBgOptions = "BackIncreasingWindow BackOrder2 nosmoothing";
 
 
 		//TH1D *fSubtract;
@@ -112,7 +117,7 @@ class GH1D : public TH1D { //, public TQObject {
     TH2  *fParent;
 
 
-  ClassDefOverride(GH1D,102)
+  ClassDefOverride(GH1D,103)
 };
 
 #endif

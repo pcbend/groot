@@ -41,7 +41,7 @@ const char* MarkerTypeName(GMarkerType type) {
 Color_t DefaultMarkerColor(GMarkerType type) {
   switch(type) {
     case GMarkerType::kBackground:
-      return kAzure + 2;
+      return kMagenta + 1;
     case GMarkerType::kZoom:
       return kGreen + 2;
     case GMarkerType::kFit:
@@ -49,7 +49,8 @@ Color_t DefaultMarkerColor(GMarkerType type) {
     case GMarkerType::kCut:
       return kOrange + 7;
     case GMarkerType::kProjection:
-      return kMagenta + 1;
+      return kAzure + 2;
+      //return kMagenta + 1;
     case GMarkerType::kAll:
     case GMarkerType::kPrimary:
     default:
@@ -63,7 +64,7 @@ Style_t DefaultLineStyle(GMarkerType type) {
     case GMarkerType::kZoom:
       return kDashed;
     case GMarkerType::kProjection:
-      return kDotted;
+      return kDashed;
     case GMarkerType::kAll:
     case GMarkerType::kPrimary:
     case GMarkerType::kFit:
@@ -225,6 +226,55 @@ void GMarker::PaintBackgroundRegion() const {
   region.Paint("F");
 }
 
+
+void GMarker::PaintProjectionRegion() const {
+  if(!fHist || fHist->GetDimension() != 1 || fType != GMarkerType::kProjection || !gPad)
+    return;
+
+  const auto markers = Get(fHist,GMarkerType::kProjection);
+  if(markers.size() != 2 || markers.front() != this)
+    return;
+
+  double low = markers[0]->X();
+  double high = markers[1]->X();
+  if(low > high) std::swap(low,high);
+
+  const int firstBin = fHist->GetXaxis()->FindBin(low);
+  const int lastBin = fHist->GetXaxis()->FindBin(high);
+  if(firstBin > lastBin)
+    return;
+
+  const double baseline = gPad->GetUymin();
+  std::vector<double> x;
+  std::vector<double> y;
+  x.reserve(2*(lastBin-firstBin+1)+3);
+  y.reserve(2*(lastBin-firstBin+1)+3);
+
+  x.push_back(fHist->GetXaxis()->GetBinLowEdge(firstBin));
+  y.push_back(baseline);
+  for(int bin = firstBin; bin <= lastBin; ++bin) {
+    const double content = fHist->GetBinContent(bin);
+    x.push_back(fHist->GetXaxis()->GetBinLowEdge(bin));
+    y.push_back(content);
+    x.push_back(fHist->GetXaxis()->GetBinUpEdge(bin));
+    y.push_back(content);
+  }
+  x.push_back(fHist->GetXaxis()->GetBinUpEdge(lastBin));
+  y.push_back(baseline);
+
+  TGraph region(static_cast<int>(x.size()),x.data(),y.data());
+  const Color_t fillColor = MarkerEnvInt(GMarkerType::kProjection,"Color",
+                                         DefaultMarkerColor(GMarkerType::kProjection));
+  const double fillAlpha = MarkerEnvDouble(GMarkerType::kProjection,"FillAlpha",0.25);
+  region.SetFillColorAlpha(fillColor,fillAlpha);
+  region.SetLineColorAlpha(fillColor,0.0);
+  region.Paint("F");
+}
+
+
+
+
+
 void GMarker::AddTo(TH1 *h, double x, double y,bool ignoreMax,Option_t *opt) {
   if(!h) return;
   fHist = h;
@@ -339,6 +389,7 @@ void GMarker::Paint(Option_t *opt) {
   }
 
   PaintBackgroundRegion();
+  PaintProjectionRegion();
 
   if(fLineX) {
     if(!fLineX->TestBit(TLine::kLineNDC))
@@ -413,6 +464,10 @@ std::vector<GMarker*> GMarker::Get(TH1 *h,GMarkerType type) {
 
 std::vector<GMarker*> GMarker::GetBG(TH1 *h) {
   return Get(h,GMarkerType::kBackground);
+}
+
+std::vector<GMarker*> GMarker::GetProj(TH1 *h) {
+  return Get(h,GMarkerType::kProjection);
 }
 
 void GMarker::SetLineColor(Color_t color) {

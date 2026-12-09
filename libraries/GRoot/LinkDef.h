@@ -45,6 +45,8 @@
 #pragma link C++ class GMarker+;
 #pragma link C++ class GH1D+;
 #pragma link C++ class GH2D+;
+#pragma link C++ class GCoincidencePair+;
+#pragma link C++ class std::vector<GCoincidencePair>+;
 
 #pragma link C++ class GF1+;
 #pragma link C++ class GGaus+;

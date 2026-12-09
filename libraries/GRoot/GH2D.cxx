@@ -5,8 +5,15 @@
 #include<TVirtualPad.h>
 
 #include<TSpectrum2.h>
+#include<TSpectrum.h>
 
 #include<TEnv.h>
+#include<algorithm>
+#include<array>
+#include<memory>
+#include<numeric>
+#include<stdexcept>
+#include<vector>
 
 GH2D::GH2D() : TH2D() { }
 GH2D::GH2D(std::string name,int nbinsx,double xlow,double xup
@@ -76,104 +83,170 @@ TH1* GH2D::DrawNormalized(Option_t *opt, double norm) const {
 
 
 
-struct TH2Data {
-  int nx{0};
-  int ny{0};
-  double*  data{nullptr};
-  double** row{nullptr};
-  
-  TH2Data(TH2D* h) { 
-    //if(h->GetDimensions()!=2) return;
-    const int nx = h->GetNbinsX();
-    const int ny = h->GetNbinsY();
-    alloc(nx,ny);
-    for(int iy=0;iy<ny;iy++) 
-      for(int ix=0;ix<nx;ix++) 
-        row[iy][ix] = h->GetBinContent(ix+1,iy+1);
-  }
-  ~TH2Data() { clear(); }
+namespace {
 
-  void alloc(int NX,int NY) {
-    clear();
-    nx = NX;
-    ny = NY;
-    data = new double[nx*ny];
-    row  = new double*[ny];
-    for(int y=0;y<ny;y++) row[y] = data+y*nx;
-  }
-  void clear() {
-    delete[] row;  row  = nullptr;
-    delete[] data; data = nullptr;
-    nx=0;
-    ny=0;
-  }
-  void smooth(int passes=1) {
-    if(passes<1 || !data) return;
-    std::vector<double> A(data,data+nx*ny);
-    std::vector<double> B(nx*ny);
-    std::vector<double> win; win.reserve(9);
-    auto idx = [this](int x,int y){ return (size_t)y*(size_t)nx + (size_t)x; };
+std::unique_ptr<GH2D> EmptyBackground(const GH2D& source, const char* suffix) {
+  TDirectory::TContext detached(nullptr);
+  auto result = std::make_unique<GH2D>(static_cast<const TH2D&>(source));
+  result->SetName(Form("%s_%s", source.GetName(), suffix));
+  result->Reset();
+  if (!result->GetSumw2N()) result->Sumw2(); // The model has no independent Poisson variance.
+  return result;
+}
 
-    for(int p=0;p<passes;p++) {
-      for(int y=0;y<ny;y++) {
-        int y0 = (y>0?y-1:0);
-        int y1 = y;
-        int y2 = (y<ny-1?y+1:ny-1);
-        for(int x=0;x<nx;x++) { 
-          int x0 = (x>0?x-1:0);
-          int x1 = x;
-          int x2 = (x<nx-1?x+1:nx-1);
-          win.clear();
-          auto push = [&](int X,int Y){
-            double v = A[idx(X,Y)];                 // fetch neighbor value
-            if ( v != 0.0)           // optionally skip zeros
-              win.push_back(v);                     // append to the window vector
-          };
-          push(x0,y0); push(x1,y0); push(x2,y0);
-          push(x0,y1); push(x1,y1); push(x2,y1);
-          push(x0,y2); push(x1,y2); push(x2,y2);
-          if (win.empty()) { 
-            B[idx(x,y)] = 0.0; 
-          } else {
-            int mid = win.size()/2;
-            std::nth_element(win.begin(), win.begin()+mid, win.end());
-            B[idx(x,y)] = win[mid];
-          }
-        }
-      }
-      A.swap(B);
+double LocalMedian(const std::vector<double*>& columns, int ny, int x, int y) {
+  std::array<double,9> neighbors;
+  auto end = neighbors.begin();
+  for (int dx = -1; dx <= 1; ++dx) {
+    int ix = std::clamp(x + dx, 0, static_cast<int>(columns.size()) - 1);
+    for (int dy = -1; dy <= 1; ++dy) {
+      double value = columns[ix][std::clamp(y + dy, 0, ny - 1)];
+      if (value != 0) *end++ = value;
     }
-    std::copy(A.begin(),A.end(),data); 
   }
+  if (end == neighbors.begin()) return 0;
+  auto mid = neighbors.begin() + (end - neighbors.begin()) / 2;
+  std::nth_element(neighbors.begin(), mid, end);
+  return *mid;
+}
 
-  double* operator[](int y) { return row[y]; }
-  const double* operator[](int y) const { return row[y]; }
-};
+bool SameEnergyAxis(const TAxis& a, const TAxis& b) {
+  if (a.GetNbins() != b.GetNbins()) return false;
+  for (int i = 1; i <= a.GetNbins()+1; ++i)
+    if (a.GetBinLowEdge(i) != b.GetBinLowEdge(i)) return false;
+  return true;
+}
 
+bool MirrorCountsAgree(double a, double b) {
+  return std::isfinite(a) && std::isfinite(b) &&
+         std::abs(a-b) <= 1e-10 * std::max({1., std::abs(a), std::abs(b)});
+}
 
+} // namespace
 
 GH2D *GH2D::GetBackground(int nIterX,int nIterY,bool doSmoothing) const {
-  GH2D* h2 = (GH2D*)Clone(Form("%s_clone",GetName()));  
-  h2->SetDirectory(nullptr);
-  h2->Sumw2(kTRUE);
+  const int nx = GetNbinsX(), ny = GetNbinsY();
+  if (nIterX < 1 || nIterY < 1 || nIterX > (nx-1)/2 || nIterY > (ny-1)/2) {
+    Error("GetBackground", "SNIP windows must be positive and fit within each axis");
+    return nullptr;
+  }
+  // TSpectrum2 indexes the first dimension by X, including on rectangular matrices.
+  std::vector<double> data(static_cast<size_t>(nx) * ny);
+  std::vector<double*> columns(nx);
+  for (int x = 0; x < nx; ++x) {
+    columns[x] = data.data() + static_cast<size_t>(x) * ny;
+    for (int y = 0; y < ny; ++y) columns[x][y] = GetBinContent(x+1,y+1);
+  }
+  TSpectrum2 estimator;
+  if (const char* error = estimator.Background(columns.data(), nx, ny, nIterX, nIterY,
+                           TSpectrum2::kBackIncreasingWindow, TSpectrum2::kBackSuccessiveFiltering)) {
+    Error("GetBackground", "%s", error);
+    return nullptr;
+  }
+  auto result = EmptyBackground(*this, "background");
+  for (int y = 0; y < ny; ++y)
+    for (int x = 0; x < nx; ++x)
+      result->SetBinContent(x+1, y+1, doSmoothing ? LocalMedian(columns,ny,x,y) : columns[x][y]);
+  return result.release();
+}
 
-  GH2D* h2_bg = (GH2D*)h2->Clone(Form("%s_background",GetName())); 
-  h2_bg->SetDirectory(nullptr);
+GH2D *GH2D::GetSymmetricBackground(int iterations, const TH1 *continuum) const {
+  const int n = GetNbinsX();
+  if (!SameEnergyAxis(*GetXaxis(), *GetYaxis()) ||
+      (continuum && (continuum->GetDimension() != 1 ||
+                     !SameEnergyAxis(*GetXaxis(), *continuum->GetXaxis())))) {
+    Error("GetSymmetricBackground", "Matrix and continuum must share the same energy bin edges");
+    return nullptr;
+  }
+  if (!continuum && (iterations < 1 || iterations > (n-1)/2)) {
+    Error("GetSymmetricBackground", "Invalid projection SNIP window");
+    return nullptr;
+  }
+  std::vector<double> projection(n, 0.);
+  for (int y = 0; y < n; ++y) {
+    for (int x = 0; x <= y; ++x) {
+      double a = GetBinContent(x+1,y+1), b = GetBinContent(y+1,x+1);
+      if (a < 0 || b < 0 || !MirrorCountsAgree(a,b)) {
+        Error("GetSymmetricBackground", "Expected finite nonnegative, mirrored counts at (%d,%d)", x+1,y+1);
+        return nullptr;
+      }
+      projection[x] += a;
+      if (x != y) projection[y] += b;
+    }
+  }
+  double total = std::accumulate(projection.begin(), projection.end(), 0.);
+  if (!(total > 0) || !std::isfinite(total)) {
+    Error("GetSymmetricBackground", "Expected a positive finite matrix integral");
+    return nullptr;
+  }
+  auto base = projection;
+  if (continuum) {
+    for (int i = 0; i < n; ++i) base[i] = continuum->GetBinContent(i+1);
+  } else {
+    TSpectrum estimator;
+    const char* error = estimator.Background(base.data(), n, iterations, TSpectrum::kBackIncreasingWindow,
+        TSpectrum::kBackOrder2, false, TSpectrum::kBackSmoothing3, false);
+    if (error) {
+      Error("GetSymmetricBackground", "%s", error);
+      return nullptr;
+    }
+  }
+  for (int i = 0; i < n; ++i) {
+    if (!std::isfinite(base[i]) || base[i] < 0 || base[i] > projection[i]) {
+      Error("GetSymmetricBackground", "Continuum outside the measured projection in bin %d", i+1);
+      return nullptr;
+    }
+  }
+  auto result = EmptyBackground(*this, "symmetric_background");
+  // Radford, NIM A361 (1995), Eq. 3: continuum-continuum plus both peak-continuum terms.
+  for (int y = 0; y < n; ++y) {
+    for (int x = 0; x <= y; ++x) {
+      double value = base[x]*(projection[y]/total) + (projection[x]-base[x])*(base[y]/total);
+      result->SetBinContent(x+1,y+1,value);
+      if (x != y) result->SetBinContent(y+1,x+1,value);
+    }
+  }
+  return result.release();
+}
 
-  TSpectrum2 spec;
-  TH2Data data(h2_bg);
-  const char* msg = spec.Background(data.row,GetNbinsX(),GetNbinsY(),nIterX,nIterY,0,0);
-  if(msg) printf("msg = %s\n",msg);
+std::vector<GCoincidencePair> GH2D::CoincidencePairs(
+    const std::vector<std::pair<double,double>>& windows, const TH2& background) const {
+  const auto& axis = *GetXaxis();
+  if (!SameEnergyAxis(axis,*GetYaxis()) || !SameEnergyAxis(axis,*background.GetXaxis()) ||
+      !SameEnergyAxis(axis,*background.GetYaxis()))
+    throw std::invalid_argument("CoincidencePairs requires matching calibrated energy axes");
 
-  data.smooth();
-
-  h2_bg->Reset();
-  for(int x=0;x<GetNbinsX();x++) 
-    for(int y=0;y<GetNbinsY();y++) 
-      h2_bg->SetBinContent(x+1,y+1,data[y][x]);
-
-
-  return h2_bg;
+  std::vector<std::pair<int,int>> bins;
+  for (const auto& [low,high] : windows) {
+    if (!(axis.GetXmin() <= low && low < high && high <= axis.GetXmax()))
+      throw std::invalid_argument("Energy window outside the matrix or empty");
+    int first = axis.FindFixBin(low), last = axis.FindFixBin(std::nextafter(high,low));
+    for (const auto& [start,end] : bins)
+      if (first <= end && start <= last) throw std::invalid_argument("Energy windows share bins");
+    bins.emplace_back(first,last);
+  }
+  std::vector<GCoincidencePair> pairs;
+  for (size_t i = 0; i < bins.size(); ++i) {
+    for (size_t j = i+1; j < bins.size(); ++j) {
+      GCoincidencePair pair{static_cast<int>(i),static_cast<int>(j),0.,0.,0.,0.};
+      double variance = 0.;
+      for (int y = bins[j].first; y <= bins[j].second; ++y) {
+        for (int x = bins[i].first; x <= bins[i].second; ++x) {
+          double counts = GetBinContent(x,y), bg = background.GetBinContent(x,y);
+          if (!MirrorCountsAgree(counts,GetBinContent(y,x)) || !MirrorCountsAgree(bg,background.GetBinContent(y,x)))
+            throw std::invalid_argument("Pair window contains asymmetric or nonfinite matrix data");
+          pair.gross += counts;
+          pair.background += bg;
+          double error = GetBinError(x,y);
+          variance += error*error;
+        }
+      }
+      pair.net = pair.gross - pair.background;
+      pair.countingError = std::sqrt(variance);
+      pairs.push_back(pair);
+    }
+  }
+  return pairs;
 }
 
 
