@@ -21,6 +21,7 @@ class GCanvas : public TCanvas {
 
 
     //void ProcessedEvent(int event, int x, int y, TObject *selected) override;
+    void ShowGrootHelp(Int_t id);
     void EventProcessed(Event_t *event);
 
     void HandleInput(EEventType event, int px, int py) override; 
@@ -49,6 +50,7 @@ class GCanvas : public TCanvas {
 
     void Close(Option_t *opti="") override;
 
+    static UInt_t PointerModifiers(TVirtualPad* pad);
     static Event_t GetCurrentEvent() { return fCurrentEvent; }
 
   private:

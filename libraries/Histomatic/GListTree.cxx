@@ -261,48 +261,27 @@ void GListTree::DrawActive(Handle_t id, TGListTreeItem *item) {
 // This is the only method to get contents from a root file into the list-tree
 ///
 void GListTree::InsertObject(TObject *obj,TGListTreeItem *parent) {
-  if(obj->InheritsFrom("TTree")) return;
- 
-  if(obj->InheritsFrom("TChannel")) return;
+  if (!obj) return;
+  auto* key = dynamic_cast<TKey*>(obj);
+  auto* cls = key ? TClass::GetClass(key->GetClassName()) : obj->IsA();
+  if (cls && (cls->InheritsFrom("TTree") || cls->InheritsFrom("TChannel"))) return;
 
-  TClass *cls = 0;
-  if(obj->IsA()==TKey::Class()) 
-    cls = TClass::GetClass(static_cast<TKey*>(obj)->GetClassName());
-  else 
-    cls = obj->IsA();
-  if(cls==TClass::GetClass("TTree")) return;
-  if(cls==TClass::GetClass("TChannel")) return;
-
-
-  const TGPicture *icon = GetIcon(cls);
-
-  TGListTreeItem *item = icon ? this->AddItem(parent,obj->GetName(),icon,icon)
-                              : this->AddItem(parent,obj->GetName());
-  if(obj->IsFolder()) {
-    if(obj->IsA() == TKey::Class()) //now read the object... 
-      obj = ((TKey*)obj)->ReadObj(); 
-    TList *keys = ((TDirectory*)obj)->GetListOfKeys(); 
-    if(keys && keys->GetEntries()>0) {  // only directories written to a file will have keys
-      TIter iter(keys);                 // is we have a dir in memory, it will not have keys...
-      while(TKey *key = (TKey*)iter.Next()) { 
-        if(key) InsertObject(key,item);
-      }
-    } else {
-      //printf("no keys\n");
-      if(obj->InheritsFrom(TDirectory::Class())) {
-        TIter iter(((TDirectory*)obj)->GetList());
-        while(TObject *obj = iter.Next()) {
-          //printf("obj->GetName() = %s\n",obj->GetName());
-          InsertObject(obj,item);
-       }
-      }
-    }
-  } else {
+  const TGPicture* icon = cls ? GetIcon(cls) : nullptr;
+  auto* item = icon ? AddItem(parent, obj->GetName(), icon, icon) : AddItem(parent, obj->GetName());
+  // IsFolder also describes browsable objects such as TFolder and TCanvas.
+  // Only TDirectory children can be addressed by a file/directory/key path.
+  if (!cls || !cls->InheritsFrom(TDirectory::Class())) {
     item->SetDNDSource(kTRUE);
-
-    //item->SetDNDdata(/*data*/);i
-
+    return;
   }
+
+  TDirectory::TContext restoreDirectory;
+  auto* dir = key ? key->GetMotherDir()->GetDirectory(Form("%s;%d", key->GetName(), key->GetCycle()))
+                  : dynamic_cast<TDirectory*>(obj);
+  if (!dir) return;
+  TList* keys = dir->GetListOfKeys();
+  TIter next(keys && !keys->IsEmpty() ? keys : dir->GetList());
+  while (auto* child = next()) InsertObject(child, item);
 }
 
 void GListTree::AddManagedPath(const std::string& source,

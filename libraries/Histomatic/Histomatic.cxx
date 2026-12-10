@@ -155,35 +155,25 @@ void GInfoPanel::AddRow(const std::string &key, const std::string &value) {
 }
 
 
-void GInfoPanel::SetRow(const std::string &key, const std::string &value) { 
+bool GInfoPanel::SetRow(const std::string &key, const std::string &value) {
   auto it = fRows.find(key);
-
-  if(it == fRows.end()) {
+  if (it == fRows.end()) {
     AddRow(key, value);
   } else {
+    if (value == it->second->GetTitle()) return false;
     it->second->SetText(value.c_str());
   }
-
-  ApplyThemeColors();
-  Layout();
+  return true;
 }
 
-
 void GInfoPanel::Update(const GInteractionInfo &info) {
-
-  if(!info.IsValid()) {
-    SetRow("Cursor", "");
-    SetRow("Counts", "");
-    SetRow("Marker", "Primary");
-    SetRow("Mode", "click=marker, Ctrl-click=ignore max");
-    return;
-  }
-  SetRow("Object", info.targetName);
-  SetRow("Cursor", Form("x = %.3f", info.x));
-  SetRow("Counts", Form("%.3f", info.counts));
-  SetRow("Marker", "Primary");
-  SetRow("Mode", "click=marker, Ctrl-click=ignore max");
-
+  const bool valid = info.IsValid();
+  bool changed = SetRow("Object", valid ? info.targetName : "");
+  changed |= SetRow("Cursor", valid ? Form("x = %.3f", info.x) : "");
+  changed |= SetRow("Counts", valid ? Form("%.3f", info.counts) : "");
+  changed |= SetRow("Marker", "Primary");
+  changed |= SetRow("Mode", "click=marker, Ctrl-click=fit/cut");
+  if (changed) Layout();
 }
 
 

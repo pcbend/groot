@@ -11,6 +11,7 @@
 
 #include <globals.h>
 #include <GCommands.h>
+#include <GHelp.h>
 #include <GMarker.h>
 #include <GGuiHistory.h>
 #include <GROI.h>
@@ -33,6 +34,7 @@
 #include <TEnv.h>
 #include <TGFrame.h>
 #include <TRootCanvas.h>
+#include <TRootHelpDialog.h>
 #include <TGMenu.h>
 #include <TGStatusBar.h>
 #include <TVirtualX.h>
@@ -49,6 +51,9 @@ Event_t GCanvas::fCurrentEvent;
 bool GCanvas::fShuttingDown = false;
 
 namespace {
+
+// GROOT entries share the native ROOT Help menu.
+enum { kGrootCommandsHelp = 10001, kGrootProjectionsHelp };
 
 // Finish the canvas close after the native window's event handler returns.
 // CloseAll or user code may already have destroyed that window in the meantime.
@@ -294,9 +299,30 @@ void GCanvas::Init(const char* name, const char* title) {
 
 
   if(!IsBatch() && gClient) {
+    if (auto* window = dynamic_cast<TRootCanvas*>(GetCanvasImp())) {
+      auto* bar = window->GetMenuBar();
+      if (auto* help = bar ? bar->GetPopup("Help") : nullptr) {
+        help->AddSeparator();
+        help->AddEntry("GROOT commands", kGrootCommandsHelp);
+        help->AddEntry("GROOT projections and gates", kGrootProjectionsHelp);
+        help->Connect("Activated(Int_t)", "GCanvas", this, "ShowGrootHelp(Int_t)");
+      }
+    }
     InstallWindowCloseHandler();
     TQObject::Connect("TGClient","ProcessedEvent(Event_t *,Window_t)","GCanvas",this,"EventProcessed(Event_t*)");
   }
+}
+
+void GCanvas::ShowGrootHelp(Int_t id) {
+  if (id != kGrootCommandsHelp && id != kGrootProjectionsHelp) return;
+  auto* window = dynamic_cast<TRootCanvas*>(GetCanvasImp());
+  if (!window) return;
+  const bool projections = id == kGrootProjectionsHelp;
+  std::ostringstream text;
+  GHelp::Print(projections ? "help projections" : "help commands", text);
+  auto* dialog = new TRootHelpDialog(window, projections ? "GROOT projections and gates" : "GROOT commands", 720, 520);
+  dialog->SetText(text.str().c_str());
+  dialog->Popup();
 }
 
 void GCanvas::InstallWindowCloseHandler() {
@@ -353,6 +379,22 @@ void GCanvas::Add(TObject *obj, Option_t *opt, Bool_t modified) {
 
 
 */
+
+UInt_t GCanvas::PointerModifiers(TVirtualPad* pad) {
+  auto* canvas = pad ? pad->GetCanvas() : nullptr;
+  if(dynamic_cast<GCanvas*>(canvas))
+    return fCurrentEvent.fState;
+  // A native TCanvas with a GRootInteract TExec has no GCanvas event listener.
+  if(!canvas || canvas->IsBatch() || canvas->IsWeb() || canvas->GetCanvasID() < 0)
+    return 0;
+  Window_t window = gVirtualX->GetWindowID(canvas->GetCanvasID());
+  if(!window) return 0;
+  Window_t root, child;
+  Int_t rootX, rootY, winX, winY;
+  UInt_t mask = 0;
+  gVirtualX->QueryPointer(window, root, child, rootX, rootY, winX, winY, mask);
+  return mask;
+}
 
 void GCanvas::EventProcessed(Event_t *event) {
 //ProcessedEvent(int event, int x, int y, TObject *selected) {

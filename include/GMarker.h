@@ -78,8 +78,12 @@ class GMarker  : public TObject {
 
   private:
     void UpdateStyle();
-    void PaintBackgroundRegion() const;
-    void PaintProjectionRegion() const;
+    void PaintGateRegion() const;
+    GMarker* GatePartnerAt(int px, int py) const;
+
+    int fDragAnchorBin = -1; //! Cursor bin at the start of a gate drag
+    int fDragFirstBin = 0;   //! Original bin of this marker
+    int fDragSecondBin = 0;  //! Original bin of its partner
 
     GMarkerType fType = GMarkerType::kPrimary;
     TH1 *fHist;

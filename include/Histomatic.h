@@ -42,7 +42,7 @@ class GInfoPanel : public TGGroupFrame {
 
     void ApplyThemeColors();
     void AddRow(const std::string &key, const std::string &value);
-    void SetRow(const std::string &key, const std::string &value);
+    bool SetRow(const std::string &key, const std::string &value);
 
   private:
     //TGLabel *fObject;

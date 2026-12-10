@@ -80,12 +80,13 @@ void PrintOverview(std::ostream& out) {
     << "\n"
     << "2D:\n"
     << "  x/y          project onto X/Y\n"
-    << "  c            start cut or set projection background\n"
+    << "  c            start a 2D cut\n"
     << "  g            create cut from cut markers\n"
     << "\n"
     << "Projection:\n"
     << "  p            project parent matrix through marker range\n"
-    << "  c            set background range for p\n"
+    << "  a / c        set the add / optional subtract gate from two primary markers\n"
+    << "  P            open the live projection, then drag a gate to update it\n"
     << "\n"
     << "Try: help commands, help markers, help fitting, help projections, help journal, help root\n";
 }
@@ -97,9 +98,12 @@ void PrintCommands(std::ostream& out) {
     << "Mouse:\n"
     << "  click                primary marker\n"
     << "  ctrl-click           fit marker on 1D, cut marker on 2D in GCanvas\n"
-    << "  shift-click          draw-copy in a new canvas\n"
+    << "  drag gate edge       resize the gate\n"
+    << "  Shift-drag in fill   move the whole gate, keeping its width in bins\n"
+    << "  option/alt-click     draw-copy in a new canvas\n"
     << "\n"
     << "Keys:\n"
+    << "  a                    set the live add gate from two primary markers\n"
     << "  b/B                  show/toggle background on GH1D\n"
     << "  c                    projection background range, or 2D cut mode\n"
     << "  e                    expand/zoom between markers\n"
@@ -109,7 +113,8 @@ void PrintCommands(std::ostream& out) {
     << "  m                    remove markers\n"
     << "  n                    clear fits, markers, residuals, shown peaks\n"
     << "  o                    unzoom\n"
-    << "  p                    project parent matrix from a 1D projection\n"
+    << "  p                    make a one-time projection through two primary markers\n"
+    << "  P                    open the live projection using the add gate and optional subtract gate\n"
     << "  q/w                  unbin/rebin on GH1D\n"
     << "  r                    toggle residual display\n"
     << "  s                    show searched peaks\n"
@@ -141,8 +146,9 @@ void PrintMarkers(std::ostream& out) {
     << "  m                    remove markers\n"
     << "\n"
     << "Primary markers usually define ranges for zooming, fitting, gates, and\n"
-    << "projections. Fit markers are used for double-Gaussian fits. Background\n"
-    << "markers on projections are set with c after selecting two primary markers.\n";
+    << "projections. Fit markers are used for double-Gaussian fits. On a projection,\n"
+    << "press a or c to turn two primary markers into an add or subtract gate.\n"
+    << "Drag an edge to resize, or Shift-drag the shaded fill to move both edges.\n";
 }
 
 void PrintFitting(std::ostream& out) {
@@ -161,14 +167,19 @@ void PrintProjections(std::ostream& out) {
   out
     << "groot projection help\n"
     << "\n"
-    << "  x/y                  make a full GH2D X/Y projection\n"
-    << "  p                    from a 1D projection, project the parent GH2D\n"
-    << "                       through the two primary markers on the opposite axis\n"
-    << "  c                    on a 1D projection, convert two primary markers into\n"
-    << "                       the background range used by p\n"
-    << "\n"
-    << "Current background subtraction preserves the selected gate ranges and is not\n"
-    << "normalized by gate width.\n";
+    << "On a GH2D matrix, press x or y to draw a 1D projection.\n"
+    << "In that 1D window, set gates for a projection onto the opposite axis.\n\n"
+    << "Live projection (uppercase P)\n"
+    << "  1. Click both ends of the add gate and press a.\n"
+    << "  2. For background subtraction, click both ends of a second gate and press c.\n"
+    << "  3. Press P once to open the live spectrum.\n"
+    << "  4. In the source window, drag an edge to resize a gate or Shift-drag its\n"
+    << "     shaded fill to move both edges. The live spectrum updates bin by bin.\n\n"
+    << "Use a or c with two new primary markers to replace a gate. Press m to clear\n"
+    << "the gates and empty the live view. Set a new add gate to resume.\n\n"
+    << "One-time projection (lowercase p)\n"
+    << "  Place two primary markers around the interval and press p.\n"
+    << "  Both p and P subtract the counts in the optional c gate at unit weight.\n";
 }
 
 void PrintRoot(std::ostream& out) {

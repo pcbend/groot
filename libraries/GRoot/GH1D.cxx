@@ -1,6 +1,7 @@
 #include<GH1D.h>
 
 #include<GCommands.h>
+#include<GMarker.h>
 #include<GCanvas.h>
 #include<memory>
 
@@ -28,6 +29,8 @@
 
 #include "GROI.h"
 #include "TMath.h"
+
+#include <GH2D.h>
 
 namespace {
 
@@ -169,6 +172,7 @@ GH1D::~GH1D() {
   if(fBg)       delete fBg;
   delete fBgSource;
   if(fResidualHist) delete fResidualHist;
+  if(fLive) delete fLive;
 
   //TH1D::~TH1D();
 } 
@@ -832,4 +836,97 @@ int GH1D::ShowPeaks(double thresh,double sigma) {
   pm->Delete();
   GetListOfFunctions()->Add(array);
   return n;
+}
+
+GH1D *GH1D::GetLive(double low, double high, double bgl, double bgh) {
+  auto* parent = dynamic_cast<GH2D*>(GetParent());
+  if (!parent || !std::isfinite(low) || !std::isfinite(high)) return nullptr;
+
+  const bool projectY = TestBit(kProjectionX);
+  const auto* axis = projectY ? parent->GetYaxis() : parent->GetXaxis();
+  TDirectory::TContext detached(nullptr);
+  if (!fLive) {
+    // Construct only the output axis. Cloning the gate spectrum also clones
+    // its markers, fits, and other objects that ROOT visits during picking.
+    const TString name = TString::Format("%s_live", GetName());
+    const int bins = axis->GetNbins();
+    if (axis->GetXbins()->GetSize())
+      fLive = new GH1D(name.Data(), "", bins, axis->GetXbins()->GetArray());
+    else
+      fLive = new GH1D(name.Data(), "", bins, axis->GetXmin(), axis->GetXmax());
+    fLive->GetXaxis()->SetTitle(axis->GetTitle());
+    fLive->SetBit(kProjectionX, !projectY);
+    fLive->SetParent(parent);
+  }
+
+  // Fill at matrix resolution even when the user rebinned the live view.
+  auto* displayAxis = fLive->GetXaxis();
+  const int group = GroupSize(*axis, *displayAxis);
+  const bool zoomed = displayAxis->TestBit(TAxis::kAxisRange);
+  const double left = displayAxis->GetBinLowEdge(displayAxis->GetFirst());
+  const double right = displayAxis->GetBinUpEdge(displayAxis->GetLast());
+  if (group > 1) {
+    if (axis->GetXbins()->GetSize())
+      fLive->SetBins(axis->GetNbins(), axis->GetXbins()->GetArray());
+    else
+      fLive->SetBins(axis->GetNbins(), axis->GetXmin(), axis->GetXmax());
+  }
+  const bool filled = projectY ? parent->FillProjectionY(*fLive, low, high, bgl, bgh)
+                               : parent->FillProjectionX(*fLive, low, high, bgl, bgh);
+  if (!filled) return nullptr;
+
+  // Any previous 1D continuum belongs to the previous gate.
+  delete fLive->fBg;
+  fLive->fBg = nullptr;
+  delete fLive->fBgSource;
+  fLive->fBgSource = nullptr;
+  fLive->ResetBit(kBackgroundRemoved);
+  fLive->fIsNormalized = false;
+  if (group > 1) {
+    fLive->Rebin(group);
+    if (zoomed) displayAxis->SetRangeUser(left, right);
+  }
+
+  if (std::isfinite(bgl) && std::isfinite(bgh))
+    fLive->SetTitle(Form("%s add(%.1f,%.1f) - sub(%.1f,%.1f)", parent->GetName(), low, high, bgl, bgh));
+  else
+    fLive->SetTitle(Form("%s add(%.1f,%.1f)", parent->GetName(), low, high));
+  return fLive;
+}
+
+void GH1D::UpdateLiveProjection(bool openWindow) {
+  if (!openWindow && !fLive) return;
+  TVirtualPad::TContext restorePad;
+  std::vector<TVirtualPad*> views;
+  if (fLive) {
+    TIter next(gROOT->GetListOfCanvases());
+    while (auto* canvas = static_cast<TCanvas*>(next())) {
+      if (auto* pad = FindPadContaining(canvas, fLive))
+        views.push_back(pad);
+    }
+  }
+  if (views.empty() && !openWindow) return;
+
+  const auto add = GMarker::GetProj(this);
+  if (add.size() == 2) {
+    const auto bg = GMarker::GetBG(this);
+    const double absent = std::numeric_limits<double>::quiet_NaN();
+    if (!GetLive(std::min(add[0]->X(), add[1]->X()), std::max(add[0]->X(), add[1]->X()),
+                 bg.size() == 2 ? std::min(bg[0]->X(), bg[1]->X()) : absent,
+                 bg.size() == 2 ? std::max(bg[0]->X(), bg[1]->X()) : absent)) return;
+    if (views.empty()) {
+      new GCanvas;
+      fLive->Draw();
+      return;
+    }
+  } else {
+    if (views.empty()) return;
+    fLive->Reset("ICES");
+    fLive->fOriginal->Reset("ICES");
+    fLive->SetTitle(Form("%s live projection (waiting for add gate)", GetName()));
+  }
+  for (auto* pad : views) {
+    pad->Modified();
+    pad->Update();
+  }
 }

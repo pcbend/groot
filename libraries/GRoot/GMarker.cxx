@@ -1,5 +1,7 @@
 
 #include<GMarker.h>
+#include<GCanvas.h>
+#include<GH1D.h>
 
 #include<algorithm>
 #include<iostream>
@@ -181,12 +183,11 @@ void GMarker::UpdateStyle() {
   }
 }
 
-void GMarker::PaintBackgroundRegion() const {
-  if(!fHist || fHist->GetDimension() != 1 || fType != GMarkerType::kBackground || !gPad)
+void GMarker::PaintGateRegion() const {
+  if(!fHist || fHist->GetDimension() != 1 || (!IsProjection() && !IsBackground()) || !gPad)
     return;
 
-  const auto markers = Get(fHist,GMarkerType::kBackground);
-  // A background is one interval. Draw it once, from the first marker only.
+  const auto markers = Get(fHist,fType);
   if(markers.size() != 2 || markers.front() != this)
     return;
 
@@ -199,7 +200,7 @@ void GMarker::PaintBackgroundRegion() const {
   if(firstBin > lastBin)
     return;
 
-  const double baseline = gPad->GetUymin();
+  const double baseline = gPad->PadtoY(gPad->GetUymin());
   std::vector<double> x;
   std::vector<double> y;
   x.reserve(2*(lastBin-firstBin+1)+3);
@@ -218,54 +219,8 @@ void GMarker::PaintBackgroundRegion() const {
   y.push_back(baseline);
 
   TGraph region(static_cast<int>(x.size()),x.data(),y.data());
-  const Color_t fillColor = MarkerEnvInt(GMarkerType::kBackground,"Color",
-                                         DefaultMarkerColor(GMarkerType::kBackground));
-  const double fillAlpha = MarkerEnvDouble(GMarkerType::kBackground,"FillAlpha",0.25);
-  region.SetFillColorAlpha(fillColor,fillAlpha);
-  region.SetLineColorAlpha(fillColor,0.0);
-  region.Paint("F");
-}
-
-
-void GMarker::PaintProjectionRegion() const {
-  if(!fHist || fHist->GetDimension() != 1 || fType != GMarkerType::kProjection || !gPad)
-    return;
-
-  const auto markers = Get(fHist,GMarkerType::kProjection);
-  if(markers.size() != 2 || markers.front() != this)
-    return;
-
-  double low = markers[0]->X();
-  double high = markers[1]->X();
-  if(low > high) std::swap(low,high);
-
-  const int firstBin = fHist->GetXaxis()->FindBin(low);
-  const int lastBin = fHist->GetXaxis()->FindBin(high);
-  if(firstBin > lastBin)
-    return;
-
-  const double baseline = gPad->GetUymin();
-  std::vector<double> x;
-  std::vector<double> y;
-  x.reserve(2*(lastBin-firstBin+1)+3);
-  y.reserve(2*(lastBin-firstBin+1)+3);
-
-  x.push_back(fHist->GetXaxis()->GetBinLowEdge(firstBin));
-  y.push_back(baseline);
-  for(int bin = firstBin; bin <= lastBin; ++bin) {
-    const double content = fHist->GetBinContent(bin);
-    x.push_back(fHist->GetXaxis()->GetBinLowEdge(bin));
-    y.push_back(content);
-    x.push_back(fHist->GetXaxis()->GetBinUpEdge(bin));
-    y.push_back(content);
-  }
-  x.push_back(fHist->GetXaxis()->GetBinUpEdge(lastBin));
-  y.push_back(baseline);
-
-  TGraph region(static_cast<int>(x.size()),x.data(),y.data());
-  const Color_t fillColor = MarkerEnvInt(GMarkerType::kProjection,"Color",
-                                         DefaultMarkerColor(GMarkerType::kProjection));
-  const double fillAlpha = MarkerEnvDouble(GMarkerType::kProjection,"FillAlpha",0.25);
+  const Color_t fillColor = MarkerEnvInt(fType,"Color",DefaultMarkerColor(fType));
+  const double fillAlpha = MarkerEnvDouble(fType,"FillAlpha",0.25);
   region.SetFillColorAlpha(fillColor,fillAlpha);
   region.SetLineColorAlpha(fillColor,0.0);
   region.Paint("F");
@@ -332,7 +287,7 @@ void GMarker::Paint(Option_t *opt) {
   double tm = 1.-gPad->GetTopMargin();
   double bm = gPad->GetBottomMargin();
 
-  double xndc  = (rm-lm)*((fX-gPad->GetUxmin())/(abs(gPad->GetUxmax()-gPad->GetUxmin())))+lm;
+  double xndc  = (rm-lm)*((gPad->XtoPad(fX)-gPad->GetUxmin())/(abs(gPad->GetUxmax()-gPad->GetUxmin())))+lm;
   double yndc  = (tm-bm)*((fY-gPad->GetUymin())/(abs(gPad->GetUymax()-gPad->GetUymin())))+bm;
 
   /*
@@ -388,8 +343,7 @@ void GMarker::Paint(Option_t *opt) {
     return;
   }
 
-  PaintBackgroundRegion();
-  PaintProjectionRegion();
+  PaintGateRegion();
 
   if(fLineX) {
     if(!fLineX->TestBit(TLine::kLineNDC))
@@ -431,13 +385,19 @@ void GMarker::Paint(Option_t *opt) {
 
 void GMarker::RemoveAll(TH1 *h,bool removeBGMarkers) {
   //remove all markers from h
+  bool removedGate = false;
   TIter iter(h->GetListOfFunctions(),kIterBackward);
   while(TObject *obj = iter.Next()) {
     if(obj->InheritsFrom(GMarker::Class())) {
       GMarker *marker = ((GMarker*)obj);
-      if(marker->GetType()!=GMarkerType::kBackground || removeBGMarkers)
+      if(marker->GetType()!=GMarkerType::kBackground || removeBGMarkers) {
+        removedGate |= marker->IsProjection() || marker->IsBackground();
         marker->Remove();
+      }
     }
+  }
+  if (removedGate) {
+    if (auto* source = dynamic_cast<GH1D*>(h)) source->UpdateLiveProjection();
   }
 }
 
@@ -476,26 +436,83 @@ void GMarker::SetLineColor(Color_t color) {
   if(fPoint) fPoint->SetMarkerColor(color);
 }
 
+GMarker* GMarker::GatePartnerAt(int px, int py) const {
+  if (!gPad || !fHist || fHist->GetDimension() != 1 || (!IsProjection() && !IsBackground()))
+    return nullptr;
+
+  const auto modifiers = GCanvas::PointerModifiers(gPad);
+  if ((modifiers & (kKeyMod1Mask | kKeyControlMask | kKeyShiftMask)) != kKeyShiftMask)
+    return nullptr;
+
+  const auto pair = Get(fHist, fType);
+  if (pair.size() != 2 || pair.front() != this) return nullptr;
+
+  const auto* axis = fHist->GetXaxis();
+  const double x = gPad->AbsPixeltoX(px);
+  const double y = gPad->AbsPixeltoY(py);
+  if (x < gPad->GetUxmin() || x > gPad->GetUxmax() ||
+      y < gPad->GetUymin() || y > gPad->GetUymax()) return nullptr;
+
+  const int bin = axis->FindFixBin(gPad->PadtoX(x));
+  const int first = axis->FindFixBin(std::min(X(), pair.back()->X()));
+  const int last = axis->FindFixBin(std::max(X(), pair.back()->X()));
+  if (first < 1 || last > axis->GetNbins() || bin < first || bin > last ||
+      gPad->PadtoY(y) > fHist->GetBinContent(bin)) return nullptr;
+
+  // ROOT picks the first attached object within seven pixels. Let all marker
+  // lines, including the other end of this gate, claim their usual hit area.
+  for (auto* marker : Get(fHist)) {
+    if (marker->fLineX && marker->fLineX->DistancetoPrimitive(px, py) < 7)
+      return nullptr;
+  }
+  return pair.back();
+}
+
 void GMarker::ExecuteEvent(int event, int px, int py) { 
   if(!gPad || !fHist) return;
 
   switch(event) {
+    case kButton1Shift:
     case kButton1Down:
+      fDragAnchorBin = -1;
+      if (auto* partner = GatePartnerAt(px, py)) {
+        const auto* axis = fHist->GetXaxis();
+        fDragAnchorBin = axis->FindFixBin(gPad->PadtoX(gPad->AbsPixeltoX(px)));
+        fDragFirstBin = axis->FindFixBin(X());
+        fDragSecondBin = axis->FindFixBin(partner->X());
+      }
       SetBit(kCannotPick, false);
       break;
 
+    case kButton1ShiftMotion:
     case kButton1Motion:
     case kButton1Up: {
       double x = gPad->PadtoX(gPad->AbsPixeltoX(px));
-      x = fHist->GetXaxis()->GetBinLowEdge(fHist->GetXaxis()->FindBin(x));
-
-      SetX(x);
+      const auto* axis = fHist->GetXaxis();
+      const int bin = axis->FindFixBin(x);
+      const double oldX = X();
+      if (fDragAnchorBin >= 0) {
+        const auto pair = Get(fHist, fType);
+        if (pair.size() == 2 && pair.front() == this) {
+          const int delta = std::clamp(bin - fDragAnchorBin,
+                                       1 - std::min(fDragFirstBin, fDragSecondBin),
+                                       axis->GetNbins() - std::max(fDragFirstBin, fDragSecondBin));
+          SetX(axis->GetBinLowEdge(fDragFirstBin + delta));
+          pair.back()->SetX(axis->GetBinLowEdge(fDragSecondBin + delta));
+        }
+        if (event == kButton1Up) fDragAnchorBin = -1;
+      } else {
+        SetX(axis->GetBinLowEdge(bin));
+      }
       if(fHist->GetDimension() == 2) {
         double y = gPad->PadtoY(gPad->AbsPixeltoY(py));
         y = fHist->GetYaxis()->GetBinLowEdge(fHist->GetYaxis()->FindBin(y));
         SetY(y);
       }
 
+      if (X() != oldX && (IsProjection() || IsBackground())) {
+        if (auto* source = dynamic_cast<GH1D*>(fHist)) source->UpdateLiveProjection();
+      }
       gPad->Modified();
       gPad->Update();
       break;
@@ -504,40 +521,8 @@ void GMarker::ExecuteEvent(int event, int px, int py) {
     default:
       break;
   }
- return;
+}
 
-
-
-
-
-
-
-
-
- //printf("GMarker::ExecuteEvent(%i,%i,%i)\n",event,px,py);
-  if(!fLineX || fLineY) return;
-  //printf("here\n");
-
-  //if(fLineX)
-  //  d1 = fLineX->DistancetoPrimitive(px,py);
-  //if(fLineY)
-  //  d2 = fLineY->DistancetoPrimitive(px,py);
-  //printf("d1 = %i, d2 = %i\n",d1,d2);
-  //if(d1<d2) { 
-  if(fLineX) {
-    //printf("here!"); 
-    fLineX->ExecuteEvent(event,px,py);
-  }
-  // } else {
-  //   if(fLineY)
-  //     fLineY->ExecuteEvent(event,px,py);
-  // } 
-
-  return;
-} 
-
-
-//TODO: Currently events are not being sent to the lines...
 int GMarker::DistancetoPrimitive(int px, int py) { 
   int d1 = 9999;
   int d2 = 9999;
@@ -548,7 +533,7 @@ int GMarker::DistancetoPrimitive(int px, int py) {
   //if(fLineY)
   //  d2 = fLineY->DistancetoPrimitive(px,py);
   //return (d1 < d2) ? d1 : d2;
-  return d1;
+  return GatePartnerAt(px, py) ? 0 : d1;
 }
 
 

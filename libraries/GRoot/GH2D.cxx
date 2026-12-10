@@ -323,6 +323,111 @@ GH1D* GH2D::ProjectionX(double low, double up, double bg_low, double bg_high, Op
   return add;
 }
 
+bool GH2D::FillProjectionX(GH1D& dest,double low, double up, double bgLow, double bgHigh, Option_t *opt) const {
+  
+  const auto* yAxis = GetYaxis();
+  
+  const int nx = GetNbinsX();
+  if (!std::isfinite(low) || !std::isfinite(up) || dest.GetNbinsX() != nx) return false;
+
+
+  if(low > up) std::swap(low,up);
+
+  const int addFirst = GetYaxis()->FindFixBin(low);
+  const int addLast  = GetYaxis()->FindFixBin(up);
+ 
+  int subFirst = 1;
+  int subLast  = 0;
+  if (std::isfinite(bgLow) && std::isfinite(bgHigh)) {
+    if (bgLow > bgHigh) std::swap(bgLow, bgHigh);
+    subFirst = yAxis->FindFixBin(bgLow);
+    subLast  = yAxis->FindFixBin(bgHigh);
+  }
+  
+  if (dest.GetSumw2N() == 0) dest.Sumw2();
+
+  for (int bx = 0; bx <= nx + 1; ++bx) {
+    double counts = 0.0;
+    double variance = 0.0;
+
+    auto accumulate = [&](int by, double sign) {
+      const int bin = GetBin(bx, by);
+      counts += sign * GetBinContent(bin);
+      const double error = GetBinError(bin);
+      variance += error * error;
+    };
+
+    // Shared bins cancel in both counts and variance.
+    for (int by = addFirst; by <= addLast; ++by) {
+      if (by < subFirst || by > subLast)
+        accumulate(by, +1.0);
+    }
+    for (int by = subFirst; by <= subLast; ++by) {
+      if (by < addFirst || by > addLast)
+        accumulate(by, -1.0);
+    }
+
+    dest.SetBinContent(bx, counts);
+    dest.SetBinError(bx, std::sqrt(variance));
+  }
+
+  dest.ResetStats();
+  return true;
+}
+
+bool GH2D::FillProjectionY(GH1D& dest,double low, double up, double bgLow, double bgHigh, Option_t *opt) const {
+
+  const auto* xAxis = GetXaxis();
+
+  const int ny = GetNbinsY();
+  if (!std::isfinite(low) || !std::isfinite(up) || dest.GetNbinsX() != ny) return false;
+
+
+  if(low > up) std::swap(low,up);
+
+  const int addFirst = xAxis->FindFixBin(low);
+  const int addLast  = xAxis->FindFixBin(up);
+
+  int subFirst = 1;
+  int subLast  = 0;
+  if (std::isfinite(bgLow) && std::isfinite(bgHigh)) {
+    if (bgLow > bgHigh) std::swap(bgLow, bgHigh);
+    subFirst = xAxis->FindFixBin(bgLow);
+    subLast  = xAxis->FindFixBin(bgHigh);
+  }
+  
+  if (dest.GetSumw2N() == 0) dest.Sumw2();
+
+  for (int by = 0; by <= ny + 1; ++by) {
+    double counts = 0.0;
+    double variance = 0.0;
+
+    auto accumulate = [&](int bx, double sign) {
+      const int bin = GetBin(bx, by);
+      counts += sign * GetBinContent(bin);
+      const double error = GetBinError(bin);
+      variance += error * error;
+    };
+  
+    // Shared bins cancel in both counts and variance.
+    for (int bx = addFirst; bx <= addLast; ++bx) {
+      if (bx < subFirst || bx > subLast)
+        accumulate(bx, +1.0);
+    }
+    for (int bx = subFirst; bx <= subLast; ++bx) {
+      if (bx < addFirst || bx > addLast)
+        accumulate(bx, -1.0);
+    }
+
+    dest.SetBinContent(by, counts);
+    dest.SetBinError(by, std::sqrt(variance));
+  }
+
+  dest.ResetStats();
+  return true;
+}
+
+
 
 
 

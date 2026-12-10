@@ -58,8 +58,11 @@ class GH1D : public TH1D { //, public TQObject {
     //TH1  *ShowBackground(int niter=12,Option_t* opt="same") override;
     //void Background();
     
-
     void PeakSearch(double threshold=0.05,double sigma=1,Option_t *opt="") { }  
+
+    GH1D *GetLive(const double low,const double high,const double bgl=sqrt(-1), const double bgh=sqrt(-1));
+    GH1D *GetLive() const { return fLive;}
+    void UpdateLiveProjection(bool openWindow=false);
 
     int GetNbinsOriginal() const { return fOriginalBins; }
 
@@ -95,12 +98,13 @@ class GH1D : public TH1D { //, public TQObject {
 
   private:
     //owned pointers
+    GH1D *fLive = nullptr; //! Owned live projection
     TH1D *fOriginal;    
     TH1D *fBg;
     TH1D *fBgSource = nullptr; // Full spectrum from which the current continuum was estimated
     int fBgIterations = 10;
     std::string fBgOptions = "BackIncreasingWindow BackOrder2 nosmoothing";
-
+    
 
 		//TH1D *fSubtract;
 		double fScale;
@@ -117,7 +121,7 @@ class GH1D : public TH1D { //, public TQObject {
     TH2  *fParent;
 
 
-  ClassDefOverride(GH1D,103)
+  ClassDefOverride(GH1D,104)
 };
 
 #endif

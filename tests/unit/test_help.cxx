@@ -47,6 +47,16 @@ int main() {
   requireContains(commands.str(), "groot command summary", "commands title");
   requireContains(commands.str(), "x/y", "commands projections");
 
+  requireContains(overview.str(), "live projection", "overview live shortcut");
+  requireContains(commands.str(), "Shift-drag", "commands gate gesture");
+  std::ostringstream projections;
+  GHelp::Print("? projections", projections);
+  requireContains(projections.str(), "uppercase P", "live projection shortcut");
+  requireContains(projections.str(), "lowercase p", "one-time projection shortcut");
+  requireContains(projections.str(), "press a", "add gate workflow");
+  requireContains(projections.str(), "press c", "subtract gate workflow");
+  requireContains(projections.str(), "Shift-drag", "live gate editing");
+
   std::ostringstream root;
   GHelp::Print("help root", root);
   requireContains(root.str(), "AddExec", "root help should mention TExec attachment");

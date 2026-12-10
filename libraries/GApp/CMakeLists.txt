@@ -1,5 +1,5 @@
 #this will compile the current library.
-add_library(GAPP SHARED Gint.cxx GHelp.cxx)
+add_library(GAPP SHARED Gint.cxx)
 
 target_include_directories(GAPP PUBLIC
   ${CMAKE_SOURCE_DIR}/include

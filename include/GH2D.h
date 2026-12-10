@@ -66,6 +66,12 @@ class GH2D : public TH2D {
     GH1D* ProjectionY(double low=sqrt(-1),double high=sqrt(-1), Option_t *option="");    
     GH1D* ProjectionY(double low, double up, double bg_low, double bg_high, Option_t *opt="");
 
+    bool  FillProjectionX(GH1D &dest, double low, double high, 
+                                      double bgLow=sqrt(-1), double bgHigh=sqrt(-1), Option_t *opt="") const;
+    bool  FillProjectionY(GH1D &dest, double low, double high, 
+                                      double bgLow=sqrt(-1), double bgHigh=sqrt(-1), Option_t *opt="") const;
+
+
     GH1D* Next(const GH1D*) const;
     GH1D* Previous(const GH1D*) const;
 

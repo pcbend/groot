@@ -41,6 +41,69 @@ public:
   void Paint(Option_t* opt) override { ++paints; TH2D::Paint(opt); }
 };
 
+void checkGateDrag(GMarkerType type) {
+  GCanvas canvas("drag_canvas", "drag", 650, 450);
+  if (canvas.GetAutoExec()) canvas.ToggleAutoExec();
+  GH1D hist("drag_hist", "drag", 20, 0, 20);
+  for (int bin = 1; bin <= 20; ++bin) hist.SetBinContent(bin, 10);
+  hist.SetMinimum(0);
+  hist.SetMaximum(20);
+  addPrimaryMarker(&hist, 9.5);
+  addPrimaryMarker(&hist, 3.5);
+  auto pair = GMarker::Get(&hist);
+  for (auto* marker : pair) marker->SetType(type);
+  hist.Draw();
+  canvas.Update();
+  const int y = canvas.YtoAbsPixel(4);
+  auto pixel = [&](double x) { return canvas.XtoAbsPixel(x); };
+  Event_t input{};
+  input.fType = kButtonPress;
+  for (auto state : {Mask_t(0), kKeyMod1Mask, kKeyControlMask}) {
+    input.fState = state;
+    canvas.EventProcessed(&input);
+    canvas.HandleInput(kMouseMotion, pixel(6.5), y);
+    require(canvas.GetSelected() != pair[0] && canvas.GetSelected() != pair[1],
+            "only Shift picks the gate interior");
+  }
+  input.fState = kKeyShiftMask;
+  canvas.EventProcessed(&input);
+  auto drag = [&](double start, double end, GMarker* owner) {
+    canvas.HandleInput(kButton1Shift, pixel(start), y);
+    require(canvas.GetSelected() == owner, "canvas picked expected marker");
+    canvas.HandleInput(kButton1ShiftMotion, pixel(end), y);
+    canvas.HandleInput(kButton1Up, pixel(end), y);
+  };
+
+  canvas.HandleInput(kMouseMotion, pixel(6.5), canvas.YtoAbsPixel(16));
+  require(canvas.GetSelected() != pair[0] && canvas.GetSelected() != pair[1],
+          "empty space above gate stays available");
+  drag(6.5, 8.5, pair[0]);
+  require(pair[0]->X() == 11 && pair[1]->X() == 5, "translate reversed gate by two bins");
+  drag(8.5, 19.5, pair[0]);
+  require(pair[0]->X() == 19 && pair[1]->X() == 13, "clamp gate as a pair");
+  drag(13, 12.5, pair[1]);
+  require(pair[0]->X() == 19 && pair[1]->X() == 12, "edge inside fill resizes one end");
+
+  canvas.ToggleAutoExec();
+  const int before = gROOT->GetListOfCanvases()->GetSize();
+  canvas.HandleInput(kButton1Shift, pixel(2.5), y);
+  canvas.HandleInput(kButton1Up, pixel(2.5), y);
+  require(gROOT->GetListOfCanvases()->GetSize() == before, "Shift click does not open a copy");
+
+  input.fState = kKeyMod1Mask;
+  canvas.EventProcessed(&input);
+  canvas.HandleInput(kButton1Down, pixel(15.5), y);
+  canvas.HandleInput(kButton1Up, pixel(15.5), y);
+  require(gROOT->GetListOfCanvases()->GetSize() == before + 1, "Alt click opens one canvas");
+  auto* copyCanvas = dynamic_cast<GCanvas*>(gROOT->GetListOfCanvases()->Last());
+  auto* copy = copyCanvas ? dynamic_cast<TH1*>(copyCanvas->FindObject("drag_hist_copy")) : nullptr;
+  require(copy && copy != &hist && copy->Integral() == hist.Integral(), "copy contains source data");
+  require(GMarker::Get(copy).empty() && GMarker::Get(&hist).size() == 2, "copy keeps source markers separate");
+  delete copyCanvas;
+  input.fState = 0;
+  canvas.EventProcessed(&input);
+}
+
 void checkCanvasUpdates() {
   GCanvas matrixCanvas("matrix_canvas","matrix",400,300);
   TH2D raw("raw","raw",8,0,8,8,0,8);
@@ -89,6 +152,8 @@ int main() {
   GGuiHistory::SetEnabled(false);
   gROOT->SetBatch();
   checkCanvasUpdates();
+  checkGateDrag(GMarkerType::kProjection);
+  checkGateDrag(GMarkerType::kBackground);
 
   GH1D hist("h", "h", 10, 0.0, 10.0);
   hist.SetDirectory(nullptr);

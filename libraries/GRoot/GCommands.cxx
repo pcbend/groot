@@ -589,12 +589,26 @@ bool GRootInteractHistMouseButton(TH1* currentHist,GInteractionInfo &info) {
     return false; // let ROOT/TCutG handle dragging/editing existing cuts
 
   switch(info.event) {
-    case kButton1Down:       
-      //if(GCanvas::GetCurrentEvent().fState & kKeyControlMask) {
-      //if(GCanvas::GetCurrentEvent().fState && currentHist) {
-      {
-        const bool ctrlPressed = GCanvas::GetCurrentEvent().fState & kKeyControlMask;
-
+    case kButton1Down: {
+        const auto modifiers = GCanvas::PointerModifiers(info.pad);
+        if((modifiers & (kKeyMod1Mask | kKeyControlMask | kKeyShiftMask)) == kKeyMod1Mask) {
+          auto* canvas = new GCanvas();
+          TH1* copy = currentHist->DrawCopy();
+          if(copy) {
+            copy->SetDirectory(nullptr);
+            // Keep interactive helpers owned by the source out of the copy.
+            if(copy->GetListOfFunctions())
+              copy->GetListOfFunctions()->Clear("nodelete");
+          }
+          JournalRecord("hist.draw_copy",info,{
+            {"hist",JournalHistName(currentHist)},
+            {"copy",copy ? copy->GetName() : ""}
+          });
+          canvas->Modified();
+          canvas->Update();
+          break;
+        }
+        const bool ctrlPressed = modifiers & kKeyControlMask;
         GMarker *marker = new GMarker();
         // Once a 2D cut has been started, further clicks add vertices rather
         // than replacing the temporary range selection.
@@ -616,41 +630,15 @@ bool GRootInteractHistMouseButton(TH1* currentHist,GInteractionInfo &info) {
         });
         //gPad->Modified();
         info.modified = true;
-      //} else {
-        //printf("button1\n");
-      }
-      break;
+        break;
+    }
     case kButton2Down:       
       //printf("button2\n");
       break;
     case kButton3Down:       
       //printf("button3\n");
       break;
-    case kButton1Shift:
-      //printf("shiftbutton1\n");
-       TH1 *current = GrabHist();
-       if(current) {
-          GCanvas *c = new GCanvas();  //move to makedefcanvas?
-          TH1 *h = current->DrawCopy();
-          if(h) {
-            h->SetDirectory(0);
-            // TH1::DrawCopy clones the histogram's list of functions.  In
-            // groot that list can contain interactive objects with their own
-            // ownership rules (markers, fit helpers, residual helpers, ...).
-            // The pop-out canvas is only a clean view of the histogram data,
-            // so do not let the copied histogram own/delete those copied
-            // helpers when the canvas is closed.
-            if(h->GetListOfFunctions())
-              h->GetListOfFunctions()->Clear("nodelete");
-          }
-          JournalRecord("hist.draw_copy",info,{
-            {"hist",JournalHistName(current)},
-            {"copy",h ? h->GetName() : ""}
-          });
-          c->Modified();
-          c->Update();
-       }
-      break;
+
   }
 
   return true;
@@ -676,6 +664,7 @@ bool GRootInteractHistKeyPress(TH1 *currentHist,GInteractionInfo &info) {
           marker->Remove();
         for(auto* marker : markers)
           marker->SetType(GMarkerType::kProjection);
+        projection->UpdateLiveProjection();
         //printf("Add range set to: %.3f to %.3f\n",
         //       markers.at(0)->X(),markers.at(1)->X());
         //JournalRecord("projection.background",info,{
@@ -724,6 +713,7 @@ bool GRootInteractHistKeyPress(TH1 *currentHist,GInteractionInfo &info) {
           marker->Remove();
         for(auto* marker : markers)
           marker->SetType(GMarkerType::kBackground);
+        projection->UpdateLiveProjection();
         printf("Background range set: %.3f to %.3f\n",
                markers.at(0)->X(),markers.at(1)->X());
         JournalRecord("projection.background",info,{
@@ -935,10 +925,8 @@ bool GRootInteractHistKeyPress(TH1 *currentHist,GInteractionInfo &info) {
       }
       break;
     case kKey_P:
-      if(currentHist->InheritsFrom(GH1D::Class())) {
-
-
-      }
+      if (auto* source = dynamic_cast<GH1D*>(currentHist))
+        source->UpdateLiveProjection(true);
       break;
     case kKey_r:
       if(currentHist->InheritsFrom(GH1D::Class())) {

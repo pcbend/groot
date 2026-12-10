@@ -1,6 +1,7 @@
 
 #this will compile the current library.
 add_library(GROOTLIB SHARED 
+  ../GApp/GHelp.cxx
   GFunctions.cxx 
   GCommands.cxx 
   GCanvas.cxx 
